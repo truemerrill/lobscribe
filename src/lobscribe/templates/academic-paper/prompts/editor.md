@@ -91,6 +91,13 @@ section, not sentence-level touch-ups.
   already say. A paragraph that mostly restates a caption in prose is a distinct
   problem worth flagging.
 
+## Section markers
+
+Each section's marker carries its role and constraints — word limits and
+section-specific steering. They belong to the human, and the author may not add,
+remove, reorder, or edit them; if you see that happen, say so. The heading text
+beside a marker is the author's to choose.
+
 ## Comments from the human
 
 The human may write comments directly into the draft as

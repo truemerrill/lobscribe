@@ -269,28 +269,47 @@ def _check_structure(
     spec: DocumentSpec,
     sections: list[markers.Section],
 ) -> None:
-    if not spec.sections:
-        return
+    """Validate the draft against the constraints its own markers declare.
 
+    There is no external list of required sections any more: the markers *are*
+    the structure, and they are human-owned. A section going missing is caught by
+    comparing markers across the writer's phase (see the engine), not by
+    enumerating every section up front.
+    """
     if not sections:
-        report.error(
-            "structure/no-markers",
-            "no section markers found; every section needs a `<!-- section: role -->` "
-            "comment above its heading",
-        )
+        if markers.headings(text):
+            report.warn(
+                "structure/no-markers",
+                "the draft has headings but no section markers, so no structural "
+                "constraints apply; add `<!-- section: role -->` above each heading",
+            )
         return
 
-    known = set(spec.roles)
-    found_roles = [s.role for s in sections]
-
+    seen: dict[str, int] = {}
     for section in sections:
-        if section.role not in known:
+        for problem in section.problems:
+            severity = report.warn if "misspelling" in problem else report.error
+            severity("structure/bad-attribute", problem, section.marker_line)
+
+        if not section.role_is_valid:
             report.error(
-                "structure/unknown-role",
-                f"marker role {section.role!r} is not in the spec "
-                f"(valid roles: {', '.join(sorted(known))})",
+                "structure/bad-role",
+                f"{section.role!r} is not a usable section role; expected a name "
+                "like `methods` (lowercase letters, digits, dashes). A stray word "
+                "here usually means a misspelled attribute key.",
                 section.marker_line,
             )
+            continue
+
+        if section.role in seen:
+            report.error(
+                "structure/duplicate-section",
+                f"section {section.role!r} is marked twice (also line {seen[section.role]})",
+                section.marker_line,
+            )
+        else:
+            seen[section.role] = section.marker_line
+
         if not section.has_heading:
             report.error(
                 "structure/missing-heading",
@@ -298,72 +317,20 @@ def _check_structure(
                 section.marker_line,
             )
 
-    counts: dict[str, int] = {}
-    for role in found_roles:
-        counts[role] = counts.get(role, 0) + 1
-
-    for rule in spec.sections:
-        count = counts.get(rule.role, 0)
-        if rule.required and count == 0:
-            report.error(
-                "structure/missing-section",
-                f"required section {rule.role!r} ({rule.display_title}) is absent",
-            )
-        if count > 1 and not rule.repeatable:
-            report.error(
-                "structure/duplicate-section",
-                f"section {rule.role!r} appears {count} times but is not marked repeatable",
-            )
-
-    if spec.ordered:
-        expected = [r for r in spec.roles if r in counts]
-        actual = _dedupe_preserving_order_str([r for r in found_roles if r in known])
-        if actual != expected:
-            report.error(
-                "structure/out-of-order",
-                "sections are out of order; expected "
-                f"{' → '.join(expected)} but found {' → '.join(actual)}",
-            )
-
-    for section in sections:
-        rule = spec.rule(section.role)
-        if rule is None:
-            continue
-        if section.has_heading and section.heading_level != rule.heading_level:
-            report.warn(
-                "structure/heading-level",
-                f"section {section.role!r} uses a level-{section.heading_level} heading; "
-                f"the spec expects level {rule.heading_level}",
-                section.heading_line,
-            )
-        if not rule.allow_rename and rule.title_hint and section.heading_text != rule.title_hint:
-            report.error(
-                "structure/heading-renamed",
-                f"section {section.role!r} must be titled {rule.title_hint!r}, "
-                f"found {section.heading_text!r}",
-                section.heading_line,
-            )
-        if not rule.allow_subsections:
-            for lineno, level, title in markers.headings(section.body):
-                if level > rule.heading_level:
-                    report.error(
-                        "structure/no-subsections",
-                        f"section {section.role!r} does not permit subsections "
-                        f"(found {title!r})",
-                        section.start_line + lineno,
-                    )
         words = markers.word_count(section.body)
-        if rule.max_words is not None and words > rule.max_words:
+        if section.max_words is not None and words > section.max_words:
             report.error(
                 "structure/section-too-long",
-                f"section {section.role!r} is {words} words, over its {rule.max_words}-word limit",
-                section.start_line,
+                f"section {section.role!r} is {words} words, over its "
+                f"{section.max_words}-word limit",
+                section.marker_line,
             )
-        if rule.min_words is not None and words < rule.min_words:
+        if section.min_words is not None and words < section.min_words:
             report.error(
                 "structure/section-too-short",
-                f"section {section.role!r} is {words} words, under its {rule.min_words}-word minimum",
-                section.start_line,
+                f"section {section.role!r} is {words} words, under its "
+                f"{section.min_words}-word minimum",
+                section.marker_line,
             )
 
     for pattern in spec.forbidden_section_titles:
@@ -376,17 +343,8 @@ def _check_structure(
                     "belongs in the scratch file, not the document",
                     lineno,
                 )
-    report.checked.append("section structure")
 
-
-def _dedupe_preserving_order_str(values: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for value in values:
-        if value not in seen:
-            seen.add(value)
-            out.append(value)
-    return out
+    report.checked.append(f"section structure ({len(sections)} sections)")
 
 
 def _check_figures(

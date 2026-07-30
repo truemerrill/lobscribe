@@ -41,20 +41,6 @@ max_words = 500
 forbidden_phrases = ["it is worth noting"]
 forbidden_section_titles = ["^scratch"]
 
-[[spec.sections]]
-role = "abstract"
-title_hint = "Abstract"
-allow_rename = false
-max_words = 60
-
-[[spec.sections]]
-role = "body"
-title_hint = "Body"
-
-[[spec.sections]]
-role = "references"
-title_hint = "References"
-allow_rename = false
 
 [targets.markdown]
 output = "output/{name}.md"
@@ -67,7 +53,7 @@ figure_ext = ".pdf"
 """
 
 CLEAN_DRAFT = """\
-<!-- section: abstract -->
+<!-- section: abstract max_words: 60 steering: State the result. -->
 ## Abstract
 
 A short statement of the result.

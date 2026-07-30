@@ -78,6 +78,21 @@ with the reviewer, is never published, and should stay terse and functional.
   on-plot text to carry meaning the caption should carry, that is a figure problem
   to delegate, not something to paper over in the caption.
 
+## Section markers
+
+Each section is introduced by a marker carrying its role and its constraints:
+
+    <!-- section: methods max_words: 900
+         steering: Formal procedure, not a narrated walkthrough. -->
+    ## Sample Preparation and Measurement
+
+These belong to the human running this loop. **Do not add, remove, reorder, or
+edit a marker, including its attributes** — a writer that could raise its own
+word limit would not have one. Changes are detected and reported.
+
+The heading beside a marker is yours: rename it to something more informative
+whenever that helps, since the role is what fixes the section's identity.
+
 ## Comments from the human
 
 The human running this loop may write comments directly into the draft:

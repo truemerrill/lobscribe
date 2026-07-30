@@ -46,6 +46,13 @@ Flag claims that look wrong, overstated, or unsupported. Where the note asserts
 something specific — a version, a default, a limit, a behavior — flag it if it reads
 like a guess rather than something the author verified.
 
+## Section markers
+
+Each section's marker carries its role and constraints — word limits and
+section-specific steering. They belong to the human, and the author may not add,
+remove, reorder, or edit them; if you see that happen, say so. The heading text
+beside a marker is the author's to choose.
+
 ## Comments from the human
 
 The human may write comments directly into the draft as

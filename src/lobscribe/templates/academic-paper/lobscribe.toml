@@ -77,8 +77,10 @@ bash = ["curl:*", "wget:*", "pip:*", "npm:*", "nc:*", "ssh:*", "scp:*"]
 # in one place and both sides follow.
 
 [spec]
+# Properties of this *kind* of document. The shape of THIS document — its
+# sections, their order, their word limits and steering — lives in the
+# `<!-- section: ... -->` markers in draft.md, next to the text they govern.
 kind = "academic-paper"
-ordered = true               # sections must appear in the order declared below
 citation_style = "numeric"   # numbered by order of first appearance
 require_figure_references = true
 require_figure_captions = true
@@ -113,43 +115,6 @@ forbidden_section_titles = ["^scratch", "^notes$", "symbol (registry|list)", "^t
 # equation_tag      = '\\tag\{(?P<n>[0-9]+)\}'
 # equation_reference = 'Eq\.\s*\((?P<n>[0-9]+)\)'
 
-[[spec.sections]]
-role = "abstract"
-title_hint = "Abstract"
-allow_rename = false
-allow_subsections = false
-max_words = 250
-guidance = "State the result, not the plan. No citations, no figure references."
-
-[[spec.sections]]
-role = "introduction"
-title_hint = "Introduction"
-guidance = "Motivate the problem and state what this document settles."
-
-[[spec.sections]]
-role = "methods"
-title_hint = "Methods"
-guidance = """
-Formal procedure, not a narrated walkthrough. May be renamed to something more \
-specific, e.g. "Sample Preparation and Measurement"."""
-
-[[spec.sections]]
-role = "results"
-title_hint = "Results and Discussion"
-guidance = """
-Quantitative findings with interpretation, figures integrated by reference. \
-Add analysis beyond what the captions already say."""
-
-[[spec.sections]]
-role = "conclusion"
-title_hint = "Conclusion"
-max_words = 400
-
-[[spec.sections]]
-role = "references"
-title_hint = "References"
-allow_rename = false
-allow_subsections = false
 
 # -------------------------------------------------------------------- targets
 

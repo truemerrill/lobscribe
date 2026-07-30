@@ -130,10 +130,7 @@ def parse(text: str) -> list[Comment]:
     hand, and the pair travels together if the writer moves the surrounding text.
     """
     sections = markers.parse_sections(text)
-    tags = [
-        (match.start(), match.end(), match.group("kind").lower(), _clean(match.group("body")))
-        for match in ANY_TAG_RE.finditer(text)
-    ]
+    tags = _tags(text)
 
     comments: list[Comment] = []
     for index, (start, end, kind, body) in enumerate(tags):
@@ -167,23 +164,34 @@ def parse(text: str) -> list[Comment]:
     return comments
 
 
+def _tags(text: str) -> list[tuple[int, int, str, str]]:
+    """Every real comment/resolution tag as (start, end, kind, body).
+
+    Tags inside fenced blocks or inline code are documentation about the syntax —
+    a README explaining lobscribe necessarily contains them — so they are skipped.
+    """
+    literal = markers.literal_spans(text)
+    return [
+        (m.start(), m.end(), m.group("kind").lower(), _clean(m.group("body")))
+        for m in ANY_TAG_RE.finditer(text)
+        if not markers.is_literal(m.start(), literal)
+    ]
+
+
 def orphan_resolutions(text: str) -> list[tuple[int, str]]:
     """`resolved:` tags with no comment directly above them."""
-    tags = list(ANY_TAG_RE.finditer(text))
+    tags = _tags(text)
     orphans: list[tuple[int, str]] = []
-    for index, match in enumerate(tags):
-        if match.group("kind").lower() != "resolved":
+    for index, (start, _end, kind, body) in enumerate(tags):
+        if kind != "resolved":
             continue
         paired = False
         if index > 0:
-            previous = tags[index - 1]
-            if (
-                previous.group("kind").lower() == "comment"
-                and not text[previous.end() : match.start()].strip()
-            ):
+            prev_start, prev_end, prev_kind, _prev_body = tags[index - 1]
+            if prev_kind == "comment" and not text[prev_end:start].strip():
                 paired = True
         if not paired:
-            orphans.append((_line_of(text, match.start()), _clean(match.group("body"))))
+            orphans.append((_line_of(text, start), body))
     return orphans
 
 
@@ -230,7 +238,12 @@ def mask(text: str) -> str:
 
 def strip(text: str) -> str:
     """Remove comment and resolution tags for publication."""
-    without = ANY_TAG_RE.sub("", text)
+    literal = markers.literal_spans(text)
+
+    def replace(match: re.Match[str]) -> str:
+        return match.group(0) if markers.is_literal(match.start(), literal) else ""
+
+    without = ANY_TAG_RE.sub(replace, text)
     collapsed: list[str] = []
     for line in without.splitlines():
         if not line.strip() and collapsed and not collapsed[-1].strip():

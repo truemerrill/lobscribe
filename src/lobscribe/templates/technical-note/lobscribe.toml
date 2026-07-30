@@ -40,8 +40,10 @@ tools = ["WebFetch", "WebSearch"]
 bash = ["curl:*", "wget:*", "pip:*", "npm:*", "nc:*", "ssh:*", "scp:*"]
 
 [spec]
+# Properties of this *kind* of document. The shape of THIS document — its
+# sections, their order, their word limits and steering — lives in the
+# `<!-- section: ... -->` markers in draft.md, next to the text they govern.
 kind = "technical-note"
-ordered = true
 citation_style = "none"           # no numbered references to validate
 require_figure_references = false
 require_figure_captions = false
@@ -57,31 +59,6 @@ forbidden_phrases = [
 ]
 forbidden_section_titles = ["^scratch", "^notes$", "^todo"]
 
-[[spec.sections]]
-role = "summary"
-title_hint = "Summary"
-allow_rename = false
-allow_subsections = false
-max_words = 150
-guidance = "What this is and what the reader should take away. Lead with the conclusion."
-
-[[spec.sections]]
-role = "context"
-title_hint = "Context"
-guidance = "Why this exists and what problem it addresses. Skip history the reader does not need."
-
-[[spec.sections]]
-role = "details"
-title_hint = "Details"
-allow_subsections = true
-guidance = "The substance. Subsections are encouraged where they aid navigation."
-
-[[spec.sections]]
-role = "next-steps"
-title_hint = "Next steps"
-required = false
-max_words = 250
-guidance = "Concrete, owned actions — not aspirations."
 
 [targets.markdown]
 output = "output/{name}.md"

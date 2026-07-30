@@ -66,7 +66,7 @@ def test_extract_document_strips_a_preamble():
 
 def test_extract_document_prefers_the_marker():
     text = "Notes first.\n\n<!-- section: abstract -->\n## Abstract\n"
-    assert extract_document(text).startswith("<!-- section: abstract -->")
+    assert extract_document(text).startswith("<!-- section: abstract")
 
 
 def test_read_steering_ignores_a_comments_only_file(project: Path):
@@ -88,10 +88,10 @@ def test_read_steering_on_a_missing_file_is_empty():
     assert read_steering(Path("/nonexistent/guidance.md")) == ""
 
 
-def test_draft_skeleton_follows_the_spec(config):
+def test_draft_skeleton_is_a_marked_stub(config):
+    """No spec section list to build from any more; init ships the real skeleton."""
     skeleton = draft_skeleton(config)
-    assert "<!-- section: abstract -->" in skeleton
-    assert "<!-- section: references -->" in skeleton
+    assert "<!-- section: body -->" in skeleton
     assert lint(skeleton, config.spec, root=config.root) is not None
 
 
@@ -179,7 +179,7 @@ def test_revision_preamble_is_stripped(config, project):
     runner = FakeRunner({"editor": ["Fix it."], "author": [reply]})
     Engine(config, runner=runner).run(max_rounds=1)
     draft = (project / "draft.md").read_text(encoding="utf-8")
-    assert draft.startswith("<!-- section: abstract -->")
+    assert draft.startswith("<!-- section: abstract")
     assert "Here is my revision" not in draft
 
 
@@ -221,7 +221,7 @@ def test_system_prompt_includes_the_compiled_spec(config):
     Engine(config, runner=runner).run(max_rounds=1)
     system = runner.calls[0]["system_prompt"]
     assert "You are the editor." in system
-    assert "Required document structure" in system
+    assert "Document structure" in system
 
 
 def test_transcript_and_round_records_are_written(config, project):
@@ -282,7 +282,7 @@ def test_empty_draft_is_bootstrapped_from_the_spec(config, project):
     runner = FakeRunner({"editor": ["Start over."], "author": [REVISED]})
     Engine(config, runner=runner).run(max_rounds=1)
     reviewed = runner.prompts_for("editor")[0]
-    assert "<!-- section: abstract -->" in reviewed
+    assert "<!-- section: body -->" in reviewed
 
 
 # --------------------------------------------------------- human comments

@@ -27,36 +27,14 @@ def test_clean_draft_passes(config, project):
     assert not report.errors
 
 
-def test_missing_required_section(config, project):
-    draft = CLEAN_DRAFT.replace("<!-- section: references -->\n## References\n", "")
-    report = lint(draft, config.spec, root=project)
-    assert "structure/missing-section" in error_codes(report)
-
-
-def test_sections_out_of_order(config, project):
-    body_start = CLEAN_DRAFT.index("<!-- section: body -->")
-    refs_start = CLEAN_DRAFT.index("<!-- section: references -->")
-    reordered = (
-        CLEAN_DRAFT[:body_start]
-        + CLEAN_DRAFT[refs_start:]
-        + CLEAN_DRAFT[body_start:refs_start]
-    )
-    report = lint(reordered, config.spec, root=project)
-    assert "structure/out-of-order" in error_codes(report)
-
-
-def test_no_markers_at_all(config, project):
+def test_headings_without_markers_warns(config, project):
+    """No markers means no structural constraints — worth saying, not an error."""
     draft = "\n".join(
         line for line in CLEAN_DRAFT.splitlines() if not line.startswith("<!-- section:")
     )
     report = lint(draft, config.spec, root=project)
-    assert "structure/no-markers" in error_codes(report)
-
-
-def test_unknown_marker_role(config, project):
-    draft = CLEAN_DRAFT.replace("<!-- section: body -->", "<!-- section: middle -->")
-    report = lint(draft, config.spec, root=project)
-    assert "structure/unknown-role" in error_codes(report)
+    assert "structure/no-markers" in codes(report)
+    assert "structure/no-markers" not in error_codes(report)
 
 
 def test_marker_without_heading(config, project):
@@ -65,19 +43,8 @@ def test_marker_without_heading(config, project):
     assert "structure/missing-heading" in error_codes(report)
 
 
-def test_fixed_heading_cannot_be_renamed(config, project):
-    draft = CLEAN_DRAFT.replace("## Abstract", "## Overview")
-    report = lint(draft, config.spec, root=project)
-    assert "structure/heading-renamed" in error_codes(report)
-
-
-def test_renameable_heading_is_allowed(config, project):
-    draft = CLEAN_DRAFT.replace("## Body", "## Measurement and Analysis")
-    report = lint(draft, config.spec, root=project)
-    assert "structure/heading-renamed" not in error_codes(report)
-
-
 def test_section_word_limit(config, project):
+    """The limit comes from the marker, not from config."""
     padding = " ".join(["word"] * 100)
     draft = CLEAN_DRAFT.replace(
         "A short statement of the result.", f"A short statement. {padding}"

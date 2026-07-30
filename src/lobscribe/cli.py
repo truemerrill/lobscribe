@@ -20,7 +20,8 @@ import click
 
 from . import config as config_mod
 from . import lint as lint_mod
-from . import scope, state, targets as targets_mod
+from . import markers
+from . import scope, settings as settings_mod, state, targets as targets_mod
 from .engine import Engine
 from .errors import LobscribeError
 
@@ -197,13 +198,19 @@ def lint(config_path: Path | None, draft_path: Path | None, quiet: bool) -> None
 def spec(config_path: Path | None) -> None:
     """Print the instructions the spec compiles into.
 
-    This is what both roles are told, appended to their own prompts. Read it when
-    a role keeps getting the structure wrong.
+    This is what both roles are told, appended to their own prompts: the document
+    class rules from [spec], plus the section table read from the draft's own
+    markers. Read it when a role keeps getting the structure wrong.
     """
     config = _load(config_path)
-    fragment = config.spec.prompt_fragment()
+    sections = []
+    if config.project.draft.is_file():
+        sections = markers.parse_sections(
+            config.project.draft.read_text(encoding="utf-8")
+        )
+    fragment = config.spec.prompt_fragment(sections)
     if not fragment.strip():
-        click.echo("[spec] defines no sections, so nothing is injected into the prompts.")
+        click.echo("Nothing is injected into the prompts.")
         return
     click.echo(fragment)
 
@@ -251,6 +258,109 @@ def publish(
     result = handler.publish(draft, dry_run=dry_run)
     click.echo(f"{target}:")
     click.echo(result.render())
+
+
+# ---------------------------------------------------------------------- settings
+
+
+@main.command()
+@click.argument("args", nargs=-1)
+@config_option
+@click.option("--unset", "unset_key", default=None, help="Remove a setting.")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
+@click.option("--force", is_flag=True, help="Write a key lobscribe does not recognise.")
+def settings(
+    args: tuple[str, ...],
+    config_path: Path | None,
+    unset_key: str | None,
+    as_json: bool,
+    force: bool,
+) -> None:
+    """Read or write lobscribe.toml by dotted path.
+
+    \b
+      lobscribe settings                      list every setting
+      lobscribe settings loop.max_rounds      read one
+      lobscribe settings loop.max_rounds 6    write one
+      lobscribe settings loop.max_rounds=6    same
+      lobscribe settings --unset project.steering
+
+    Values are typed as TOML: 6 is a number, "6" a string, true a boolean,
+    ["a","b"] an array. Anything that is not valid TOML is taken as a string.
+    """
+    path = config_path or config_mod.find_config()
+    if path is None:
+        raise LobscribeError(
+            "no lobscribe.toml found here or in any parent. Run `lobscribe init`."
+        )
+    document = settings_mod.load_document(path)
+
+    if unset_key:
+        _write_setting(path, document, unset_key, None, remove=True, force=force)
+        click.echo(f"unset {unset_key}")
+        return
+
+    # Accept `key value`, `key=value`, and `key = value`.
+    joined = " ".join(args).strip()
+    if not joined:
+        _list_settings(document, as_json)
+        return
+    if "=" in joined and not joined.split("=", 1)[0].strip().endswith("]"):
+        key, _, raw = joined.partition("=")
+        key, raw = key.strip(), raw.strip()
+    else:
+        key, _, raw = joined.partition(" ")
+        key, raw = key.strip(), raw.strip()
+
+    if not raw:
+        value = settings_mod.get(document, key)
+        if as_json:
+            import json as _json
+
+            click.echo(_json.dumps(value, default=str))
+        else:
+            click.echo(settings_mod.render_value(value))
+        return
+
+    _write_setting(path, document, key, settings_mod.parse_value(raw), force=force)
+    click.echo(f"{key} = {settings_mod.render_value(settings_mod.get(document, key))}")
+
+
+def _list_settings(document, as_json: bool) -> None:
+    rows = settings_mod.flatten(document)
+    if as_json:
+        import json as _json
+
+        click.echo(_json.dumps({k: v for k, v in rows}, indent=2, default=str))
+        return
+    width = max((len(k) for k, _ in rows), default=0)
+    for key, value in rows:
+        click.echo(f"{key.ljust(width)}  {settings_mod.render_value(value)}")
+
+
+def _write_setting(path, document, key, value, *, remove=False, force=False) -> None:
+    """Apply an edit, then prove the result still loads before keeping it."""
+    if not remove and not force and not settings_mod.is_known(key):
+        hint = settings_mod.suggest(key)
+        raise LobscribeError(
+            f"lobscribe does not recognise the setting {key!r}"
+            + (f". Did you mean {hint}?" if hint else "")
+            + " Use --force to write it anyway."
+        )
+
+    original = path.read_text(encoding="utf-8")
+    if remove:
+        settings_mod.unset(document, key)
+    else:
+        settings_mod.set_value(document, key, value)
+    settings_mod.write_document(path, document)
+
+    try:
+        config_mod.load_config(path)
+    except LobscribeError as exc:
+        # Never leave a config behind that the next command cannot load.
+        path.write_text(original, encoding="utf-8")
+        raise LobscribeError(f"{key} not changed: {exc}") from exc
 
 
 # ------------------------------------------------------------------------ status

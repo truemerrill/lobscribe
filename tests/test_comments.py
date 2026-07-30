@@ -186,3 +186,48 @@ def test_reviewer_prompt_asks_for_verification_not_relay():
 
 def test_no_comments_means_no_block():
     assert comments.render_for_prompt([], for_writer=True) == ""
+
+
+# ------------------------------------- tags that are documentation, not machinery
+
+
+DOCUMENTING = """\
+<!-- section: docs -->
+## Using comments
+
+Write a note like this:
+
+```markdown
+<!-- comment: this claim needs a citation -->
+```
+
+The writer answers by appending a `<!-- resolved: ... -->` tag beneath it.
+"""
+
+
+def test_a_tag_inside_a_fence_is_not_a_real_comment():
+    """A document explaining this syntax must not be read as using it."""
+    assert comments.parse(DOCUMENTING) == []
+
+
+def test_a_tag_inside_a_code_span_is_not_an_orphan_resolution():
+    assert comments.orphan_resolutions(DOCUMENTING) == []
+
+
+def test_documenting_the_syntax_does_not_block_approval(config, project):
+    report = lint(DOCUMENTING, config.spec, root=project)
+    assert "comment/unresolved" not in {f.code for f in report.errors}
+    assert "comment/orphan-resolution" not in {f.code for f in report.errors}
+
+
+def test_documented_tags_survive_publication():
+    """Stripping must not gut a document that explains the syntax."""
+    stripped = comments.strip(DOCUMENTING)
+    assert "<!-- comment: this claim needs a citation -->" in stripped
+    assert "`<!-- resolved: ... -->`" in stripped
+
+
+def test_a_real_comment_beside_documented_ones_still_counts():
+    draft = DOCUMENTING + "\n<!-- comment: but fix this bit -->\n"
+    found = comments.parse(draft)
+    assert [c.text for c in found] == ["but fix this bit"]

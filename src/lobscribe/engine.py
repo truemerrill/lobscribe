@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from collections.abc import Callable
 from pathlib import Path
 
-from . import claude, comments as comments_mod, lint as lint_mod, progress, scope, state
+from . import claude, comments as comments_mod, lint as lint_mod, markers, progress, scope, state
 from .config import Config, RoleConfig
 from .errors import ClaudeError, LobscribeError
 from .lint import LintReport
@@ -89,20 +89,17 @@ def read_steering(path: Path | None) -> str:
 
 
 def draft_skeleton(config: Config) -> str:
-    """A minimal spec-shaped draft, for bootstrapping an empty project."""
-    spec = config.spec
-    if not spec.sections:
-        return f"<!-- section: body -->\n## {config.project.name}\n\nTODO\n"
-    parts: list[str] = []
-    for rule in spec.sections:
-        if not rule.required:
-            continue
-        parts.append(f"<!-- section: {rule.role} -->")
-        parts.append(f"{'#' * rule.heading_level} {rule.display_title}")
-        parts.append("")
-        parts.append("TODO")
-        parts.append("")
-    return "\n".join(parts).rstrip() + "\n"
+    """A bare draft, for a project started without one.
+
+    The structure of a document now lives in its markers, so there is no spec to
+    generate a skeleton from. `lobscribe init` ships an annotated draft; this is
+    only the fallback when someone deletes it.
+    """
+    return (
+        f"<!-- section: body -->\n"
+        f"## {config.project.name}\n\n"
+        "TODO — add `<!-- section: role -->` markers for the structure you want.\n"
+    )
 
 
 def lint_block(report: LintReport, *, gated: bool) -> str:
@@ -365,6 +362,43 @@ class Engine:
                 f"(was line {comment.line}): {comment.text[:100]}"
             )
 
+    def _report_marker_changes(
+        self,
+        before: list[markers.Section],
+        after: list[markers.Section],
+    ) -> None:
+        """Flag any change to the section markers, which the writer must not touch.
+
+        The markers carry the document's structure and each section's constraints,
+        so a writer that could edit them could edit away its own limits. Comparing
+        across the single writer phase leaves the human's own edits between runs
+        alone.
+        """
+        if markers.signature(before) == markers.signature(after):
+            return
+
+        was = {section.role for section in before}
+        now = {section.role for section in after}
+        for role in sorted(was - now):
+            self.transcript.note(
+                f"    ! section marker {role!r} was removed by {self.config.writer.name}"
+            )
+        for role in sorted(now - was):
+            self.transcript.note(
+                f"    ! section marker {role!r} was added by {self.config.writer.name}"
+            )
+        for section in after:
+            match = next((s for s in before if s.role == section.role), None)
+            if match is not None and match.identity() != section.identity():
+                self.transcript.note(
+                    f"    ! section marker {section.role!r} was edited by "
+                    f"{self.config.writer.name} (constraints changed)"
+                )
+        if [s.role for s in before if s.role in now] != [s.role for s in after if s.role in was]:
+            self.transcript.note(
+                f"    ! section markers were reordered by {self.config.writer.name}"
+            )
+
     def _record(self, round_no: int, *, approved: bool, total_cost: float) -> None:
         """Persist run progress so `--resume` can continue from here."""
         if round_no < 1:
@@ -383,7 +417,8 @@ class Engine:
             raise LobscribeError(
                 f"cannot read prompt for role {role.name!r}: {exc}"
             ) from exc
-        fragment = self.config.spec.prompt_fragment()
+        sections = markers.parse_sections(self.read_draft())
+        fragment = self.config.spec.prompt_fragment(sections)
         if not fragment:
             return base
         return f"{base.rstrip()}\n\n{fragment}"
@@ -439,6 +474,7 @@ class Engine:
                 )
 
             draft = self.read_draft()
+            before_sections = markers.parse_sections(draft)
             before_comments = comments_mod.parse(draft)
             self._report_comments(before_comments, round_no)
             prompt = compose_reviewer_prompt(
@@ -564,8 +600,10 @@ class Engine:
             self.transcript.note(
                 f"  cost ${revision.cost_usd:.4f} (run total ${total_cost:.4f})"
             )
-            after_comments = comments_mod.parse(self.read_draft())
+            revised = self.read_draft()
+            after_comments = comments_mod.parse(revised)
             self._report_comment_changes(before_comments, after_comments)
+            self._report_marker_changes(before_sections, markers.parse_sections(revised))
 
             report_after = self.lint_draft()
             outcome.lint_after = report_after

@@ -40,6 +40,21 @@ to revisit, which reviewer points you addressed versus deferred — goes in the
 shared scratch file, never in the draft. Read it at the start of each revision so
 you stay consistent with earlier rounds.
 
+## Section markers
+
+Each section is introduced by a marker carrying its role and its constraints:
+
+    <!-- section: methods max_words: 900
+         steering: Formal procedure, not a narrated walkthrough. -->
+    ## Sample Preparation and Measurement
+
+These belong to the human running this loop. **Do not add, remove, reorder, or
+edit a marker, including its attributes** — a writer that could raise its own
+word limit would not have one. Changes are detected and reported.
+
+The heading beside a marker is yours: rename it to something more informative
+whenever that helps, since the role is what fixes the section's identity.
+
 ## Comments from the human
 
 The human running this loop may write comments directly into the draft:

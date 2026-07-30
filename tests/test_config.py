@@ -17,7 +17,6 @@ def test_loads_roles_spec_and_targets(config, project):
     assert config.reviewer.name == "editor"
     assert config.writer.name == "author"
     assert config.writer.budget_usd == 2.0
-    assert config.spec.roles == ("abstract", "body", "references")
     assert set(config.targets) == {"markdown", "latex"}
 
 
@@ -79,12 +78,6 @@ def test_max_rounds_must_be_positive(tmp_path: Path):
 def test_unknown_citation_style_is_rejected(tmp_path: Path):
     body = MINIMAL_CONFIG.replace('citation_style = "numeric"', 'citation_style = "chicago"')
     with pytest.raises(SpecError, match="citation_style must be one of"):
-        load_config(_write(tmp_path, body))
-
-
-def test_duplicate_spec_role_is_rejected(tmp_path: Path):
-    body = MINIMAL_CONFIG + '\n[[spec.sections]]\nrole = "body"\n'
-    with pytest.raises(SpecError, match="duplicate spec section role"):
         load_config(_write(tmp_path, body))
 
 
