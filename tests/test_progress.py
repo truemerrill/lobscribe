@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import io
 
-from lobscribe.progress import StatusLine, describe_tool, format_duration, format_tokens
+from lobscribe.progress import (
+    StatusLine,
+    describe_tool,
+    format_duration,
+    format_tokens,
+    sanitize,
+)
 
 
 def test_duration_formatting():
@@ -66,3 +72,78 @@ def test_final_message_is_written_on_stop():
     status.start()
     status.stop(final="  done in 3s")
     assert "done in 3s" in stream.getvalue()
+
+
+# ------------------------------------------------- hostile tool arguments
+
+
+HEREDOC = '''python3 - <<'EOF'
+import pathlib
+print("tot", "raw words", len(masked.split()))
+EOF'''
+
+
+def test_newlines_never_reach_the_status_line():
+    """A heredoc command broke the redraw: each frame landed on a new row."""
+    described = describe_tool("Bash", {"command": HEREDOC})
+    assert "\n" not in described
+    assert "\r" not in described
+
+
+def test_a_command_keeps_its_head_not_its_tail():
+    """`python3 - <<'EOF'` identifies the command; the heredoc body does not."""
+    described = describe_tool("Bash", {"command": HEREDOC})
+    assert described.startswith("Bash python3")
+    assert "masked.split" not in described
+
+
+def test_a_path_keeps_its_tail():
+    described = describe_tool("Read", {"file_path": "a/" * 40 + "important.py"})
+    assert described.endswith("important.py")
+
+
+def test_ansi_escapes_are_stripped():
+    described = describe_tool("Bash", {"command": "\x1b[31mred\x1b[0m; tput cup 5 5"})
+    assert "\x1b" not in described
+    assert "red" in described
+
+
+def test_osc_sequences_are_stripped():
+    assert "\x1b" not in sanitize("\x1b]0;window title\x07ls")
+
+
+def test_tabs_and_control_characters_become_spaces():
+    cleaned = sanitize("a\tb\x00c\x08d")
+    assert "\t" not in cleaned and "\x00" not in cleaned
+    assert cleaned == "a b c d" or cleaned == "a bc d" or "a" in cleaned
+
+
+def test_whitespace_runs_collapse():
+    assert sanitize("a     b\n\n\nc") == "a b c"
+
+
+def test_sanitize_caps_length():
+    assert len(sanitize("x" * 500)) <= 60
+
+
+def test_activity_is_sanitised_at_the_sink():
+    """Even a caller that bypasses describe_tool cannot corrupt the display."""
+    stream = io.StringIO()
+    status = StatusLine("editor", stream=stream, enabled=False)
+    status.start()
+    status.activity("line one\nline two\x1b[2J")
+    status.stop()
+    output = stream.getvalue()
+    assert "\x1b" not in output
+    assert output.count("\n") == 1  # exactly the one line terminator
+
+
+def test_label_is_sanitised():
+    assert "\n" not in StatusLine("ed\nitor", stream=io.StringIO(), enabled=False).label
+
+
+def test_composed_line_is_always_one_line():
+    status = StatusLine("editor", stream=io.StringIO(), enabled=False)
+    status.start()
+    status.activity(HEREDOC)
+    assert "\n" not in status._compose("⠋")

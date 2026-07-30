@@ -17,16 +17,54 @@ Two properties matter:
 from __future__ import annotations
 
 import itertools
+import re
 import shutil
 import sys
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import TextIO
 
 FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 REDRAW_SECONDS = 0.12
 MIN_WIDTH = 40
+MAX_ACTIVITY = 60
+
+# Escape sequences a tool argument might contain: CSI (colour, cursor moves) and
+# OSC (window title), plus bare two-character escapes.
+ANSI_RE = re.compile(
+    r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+)
+
+
+def sanitize(text: str, limit: int = MAX_ACTIVITY) -> str:
+    """Flatten arbitrary text into something safe for an in-place status line.
+
+    Everything shown here comes from a model's tool call, so it can contain
+    anything: a heredoc full of newlines, a `tput` escape, a tab-indented script.
+    A newline breaks the redraw outright — the carriage return only returns to the
+    start of the *last* line, so each frame lands on a new row and the erase
+    clears the wrong one. Escape codes are worse: they can move the cursor or
+    leave the terminal in a changed state.
+
+    So this is applied at the sink rather than at each call site: no caller can
+    corrupt the display regardless of what it passes.
+    """
+    if not text:
+        return ""
+    text = ANSI_RE.sub("", str(text))
+    # Anything still in the control category becomes a space, including the
+    # newlines, carriage returns and tabs that break an in-place redraw.
+    text = "".join(
+        " " if (ch in "\r\n\t" or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp"))
+        else ch
+        for ch in text
+    )
+    text = " ".join(text.split())
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "…"
+    return text
 
 
 def format_duration(seconds: float) -> str:
@@ -66,6 +104,7 @@ class StatusLine:
     _last_plain: str = ""
 
     def __post_init__(self) -> None:
+        self.label = sanitize(self.label, limit=24)
         if self.enabled is None:
             self.enabled = bool(getattr(self.stream, "isatty", lambda: False)())
 
@@ -105,6 +144,9 @@ class StatusLine:
     # ------------------------------------------------------------------ updates
 
     def activity(self, text: str) -> None:
+        # Sanitised here rather than at the call site: this is the only place that
+        # writes an in-place line, so guarding it once covers every caller.
+        text = sanitize(text)
         with self._lock:
             self._activity = text
         if not self.enabled and text and text != self._last_plain:
@@ -154,27 +196,38 @@ class StatusLine:
                 return
 
 
+def _tail(value: object, limit: int = 44) -> str:
+    """Keep the end — for paths, where the filename is the informative part."""
+    text = sanitize(value if isinstance(value, str) else str(value), limit=10_000)
+    return text if len(text) <= limit else "…" + text[-(limit - 1) :]
+
+
+def _head(value: object, limit: int = 44) -> str:
+    """Keep the start — for commands, where the verb is the informative part."""
+    text = sanitize(value if isinstance(value, str) else str(value), limit=10_000)
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def describe_tool(name: str, tool_input: dict) -> str:
     """A short, human-readable "what is it doing" for a tool call.
 
-    Falls back to the bare tool name rather than guessing at unknown schemas.
+    Which end to keep depends on the argument: a path is identified by its tail,
+    a command by its head. Falls back to the bare tool name rather than guessing
+    at unknown schemas.
     """
+    name = sanitize(name, limit=24)
     if not isinstance(tool_input, dict):
         return name
 
-    def shorten(value: object, limit: int = 44) -> str:
-        text = str(value)
-        return text if len(text) <= limit else "…" + text[-(limit - 1) :]
-
     for key in ("file_path", "path", "notebook_path"):
         if tool_input.get(key):
-            return f"{name} {shorten(tool_input[key])}"
+            return f"{name} {_tail(tool_input[key])}"
     if tool_input.get("pattern"):
         target = tool_input.get("path") or ""
-        suffix = f" in {shorten(target, 24)}" if target else ""
-        return f"{name} /{shorten(tool_input['pattern'], 30)}/{suffix}"
+        suffix = f" in {_tail(target, 24)}" if target else ""
+        return f"{name} /{_head(tool_input['pattern'], 30)}/{suffix}"
     if tool_input.get("command"):
-        return f"{name} {shorten(tool_input['command'], 44)}"
+        return f"{name} {_head(tool_input['command'], 44)}"
     if tool_input.get("description"):
-        return f"{name}: {shorten(tool_input['description'], 44)}"
+        return f"{name}: {_head(tool_input['description'], 44)}"
     return name
