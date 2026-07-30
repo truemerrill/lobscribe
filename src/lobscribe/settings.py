@@ -174,3 +174,45 @@ def render_value(value: Any) -> str:
 
 def write_document(path: Path, document: tomlkit.TOMLDocument) -> None:
     path.write_text(tomlkit.dumps(document), encoding="utf-8")
+
+
+def completion_candidates(document: Any | None) -> list[str]:
+    """Every setting path worth offering at a shell prompt.
+
+    Combines the paths that are actually set in this project (most useful — you
+    usually want to change something that exists) with the known schema, its
+    wildcards expanded against the project's real role, agent and target names.
+    """
+    candidates: set[str] = {p for p in KNOWN_PATHS if "*" not in p}
+
+    roles: list[str] = []
+    targets: list[str] = []
+    agents: list[Any] = []
+    if isinstance(document, dict):
+        for path, _value in flatten(document):
+            candidates.add(path)
+        roles = list((document.get("roles") or {}).keys())
+        targets = list((document.get("targets") or {}).keys())
+        agents = list(document.get("agents") or [])
+
+    for pattern in KNOWN_PATHS:
+        if "*" not in pattern:
+            continue
+        head = pattern.split(".")[0]
+        names: list[str] = []
+        if head == "roles":
+            names = roles
+        elif head == "targets":
+            names = targets
+        elif head == "agents":
+            names = [str(i) for i in range(len(agents))]
+        for name in names:
+            if head == "agents":
+                candidates.add(pattern.replace("agents.*", f"agents[{name}]", 1))
+            elif head == "targets":
+                # targets.*.* — the second wildcard is a free-form option name.
+                candidates.add(f"targets.{name}.")
+            else:
+                candidates.add(pattern.replace("*", name, 1))
+
+    return sorted(candidates)

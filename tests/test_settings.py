@@ -129,3 +129,29 @@ def test_flatten_produces_dotted_paths(project: Path):
 def test_render_round_trips_through_parse():
     for value in (6, 2.5, True, "text", ["a", "b"]):
         assert settings.parse_value(settings.render_value(value)) == value
+
+
+# ------------------------------------------------------------------ completion
+
+
+def test_candidates_include_the_schema_without_a_config():
+    names = settings.completion_candidates(None)
+    assert "loop.max_rounds" in names
+    assert not any("*" in n for n in names)  # wildcards are never offered raw
+
+
+def test_candidates_expand_role_wildcards(project: Path):
+    names = settings.completion_candidates(document(project))
+    assert "roles.editor.budget_usd" in names
+    assert "roles.author.budget_usd" in names
+
+
+def test_candidates_include_paths_that_are_actually_set(project: Path):
+    names = settings.completion_candidates(document(project))
+    assert "project.name" in names
+    assert "spec.forbidden_phrases" in names
+
+
+def test_candidates_are_sorted_and_unique():
+    names = settings.completion_candidates(None)
+    assert names == sorted(set(names))

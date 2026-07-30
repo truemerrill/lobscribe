@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 
 import click
+from click.shell_completion import CompletionItem
 
 from . import config as config_mod
 from . import lint as lint_mod
@@ -34,6 +35,38 @@ def _echo(message: str) -> None:
 
 def _load(config_path: Path | None) -> config_mod.Config:
     return config_mod.load_config(config_path)
+
+
+def _complete_setting(ctx, param, incomplete):
+    """Offer setting paths at the shell prompt.
+
+    Completion runs in a throwaway subprocess with an arbitrary working
+    directory, so anything here that raised would surface as a traceback in the
+    middle of the user's command line. Failure has to mean "no suggestions".
+    """
+    try:
+        path = config_mod.find_config()
+        document = settings_mod.load_document(path) if path else None
+        return [
+            CompletionItem(name)
+            for name in settings_mod.completion_candidates(document)
+            if name.startswith(incomplete)
+        ]
+    except Exception:
+        return []
+
+
+def _complete_target(ctx, param, incomplete):
+    """Offer publish targets, preferring the ones this project configures."""
+    try:
+        names = set(targets_mod.available())
+        path = config_mod.find_config()
+        if path:
+            document = settings_mod.load_document(path)
+            names |= set((document.get("targets") or {}).keys())
+        return [CompletionItem(n) for n in sorted(names) if n.startswith(incomplete)]
+    except Exception:
+        return []
 
 
 config_option = click.option(
@@ -219,7 +252,7 @@ def spec(config_path: Path | None) -> None:
 
 
 @main.command()
-@click.argument("target", required=False)
+@click.argument("target", required=False, shell_complete=_complete_target)
 @config_option
 @click.option("--dry-run", is_flag=True, help="Do everything except write or upload.")
 @click.option(
@@ -264,9 +297,15 @@ def publish(
 
 
 @main.command()
-@click.argument("args", nargs=-1)
+@click.argument("args", nargs=-1, shell_complete=_complete_setting)
 @config_option
-@click.option("--unset", "unset_key", default=None, help="Remove a setting.")
+@click.option(
+    "--unset",
+    "unset_key",
+    default=None,
+    shell_complete=_complete_setting,
+    help="Remove a setting.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
 @click.option("--force", is_flag=True, help="Write a key lobscribe does not recognise.")
 def settings(
