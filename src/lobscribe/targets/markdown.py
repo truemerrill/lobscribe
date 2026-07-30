@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import comments as comments_mod
 from .. import markers
 from .base import PublishResult, Target
 
@@ -37,7 +38,10 @@ class MarkdownTarget(Target):
 
     def publish(self, draft: str, *, dry_run: bool = False) -> PublishResult:
         steps: list[str] = []
-        body = draft
+        # Human comments never reach a reader, whatever else is configured.
+        body = comments_mod.strip(draft)
+        if body != draft:
+            steps.append("stripped human comments")
         if self.option("strip_markers", True):
             body = markers.strip_markers(body)
             steps.append("stripped section markers")

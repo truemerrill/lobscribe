@@ -18,6 +18,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .. import comments as comments_mod
 from ..errors import PublishError
 from ..latexconv import ConversionOptions, to_latex
 from .base import PublishResult, Target
@@ -48,6 +49,7 @@ class LatexTarget(Target):
 
     def publish(self, draft: str, *, dry_run: bool = False) -> PublishResult:
         steps: list[str] = []
+        draft = comments_mod.strip(draft)
         converter = str(self.option("converter", "builtin"))
         body = self._convert(draft, converter, steps)
 

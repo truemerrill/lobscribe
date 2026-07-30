@@ -16,7 +16,7 @@ from lobscribe.engine import (
     draft_skeleton,
     extract_document,
     looks_like_document,
-    read_guidance,
+    read_steering,
 )
 from lobscribe.lint import lint
 
@@ -33,7 +33,7 @@ class FakeRunner:
         self.cost = cost
         self.calls: list[dict] = []
 
-    def __call__(self, *, config, role, prompt, system_prompt, settings, agents=()):
+    def __call__(self, *, config, role, prompt, system_prompt, settings, agents=(), **_kw):
         self.calls.append(
             {
                 "role": role.name,
@@ -69,23 +69,23 @@ def test_extract_document_prefers_the_marker():
     assert extract_document(text).startswith("<!-- section: abstract -->")
 
 
-def test_read_guidance_ignores_a_comments_only_file(project: Path):
-    assert read_guidance(project / "guidance/editor.md") == ""
+def test_read_steering_ignores_a_comments_only_file(project: Path):
+    assert read_steering(project / "steering.md") == ""
 
 
-def test_read_guidance_returns_real_directives(project: Path):
-    path = project / "guidance/editor.md"
+def test_read_steering_returns_real_directives(project: Path):
+    path = project / "steering.md"
     path.write_text(
         "<!-- usage notes -->\n\n## Guidance\n\n- Cut the conclusion in half.\n",
         encoding="utf-8",
     )
-    guidance = read_guidance(path)
-    assert "Cut the conclusion in half." in guidance
-    assert "usage notes" not in guidance
+    steering = read_steering(path)
+    assert "Cut the conclusion in half." in steering
+    assert "usage notes" not in steering
 
 
-def test_read_guidance_on_a_missing_file_is_empty():
-    assert read_guidance(Path("/nonexistent/guidance.md")) == ""
+def test_read_steering_on_a_missing_file_is_empty():
+    assert read_steering(Path("/nonexistent/guidance.md")) == ""
 
 
 def test_draft_skeleton_follows_the_spec(config):
@@ -252,7 +252,7 @@ def test_resume_continues_from_the_saved_round(config, project):
 def test_budget_failure_records_state_so_resume_works(config, project):
     """A capped writer may already have edited in place; the round must be resumable."""
 
-    def runner(*, config, role, prompt, system_prompt, settings, agents=()):
+    def runner(*, config, role, prompt, system_prompt, settings, agents=(), **_kw):
         if role.name == "editor":
             return RoleResult(text="Needs work.", cost_usd=0.5)
         raise BudgetExceeded("role 'author' hit its cost cap", cost_usd=3.2)
@@ -268,7 +268,7 @@ def test_budget_failure_records_state_so_resume_works(config, project):
 def test_budget_failure_counts_the_partial_spend(config):
     """A capped call still costs money; the run total must include it."""
 
-    def runner(*, config, role, prompt, system_prompt, settings, agents=()):
+    def runner(*, config, role, prompt, system_prompt, settings, agents=(), **_kw):
         if role.name == "editor":
             return RoleResult(text="Needs work.", cost_usd=0.5)
         raise BudgetExceeded("capped", cost_usd=3.2)
@@ -283,3 +283,183 @@ def test_empty_draft_is_bootstrapped_from_the_spec(config, project):
     Engine(config, runner=runner).run(max_rounds=1)
     reviewed = runner.prompts_for("editor")[0]
     assert "<!-- section: abstract -->" in reviewed
+
+
+# --------------------------------------------------------- human comments
+
+
+COMMENTED = CLEAN_DRAFT.replace(
+    "## Body", "## Body\n\n<!-- comment: Move this to an appendix -->"
+)
+RESOLVED = CLEAN_DRAFT.replace(
+    "## Body",
+    "## Body\n\n<!-- comment: Move this to an appendix -->\n"
+    "<!-- resolved: Moved it. -->",
+)
+
+
+def test_both_roles_receive_the_comment(config, project):
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner({"editor": ["Needs work."], "author": [RESOLVED]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    assert "Move this to an appendix" in runner.prompts_for("editor")[0]
+    assert "Move this to an appendix" in runner.prompts_for("author")[0]
+
+
+def test_each_role_gets_its_own_comment_instructions(config, project):
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner({"editor": ["Needs work."], "author": [RESOLVED]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    assert "Never delete or reword a comment" in runner.prompts_for("author")[0]
+    assert "a claim, not evidence" in runner.prompts_for("editor")[0]
+
+
+def test_open_comment_withholds_approval(config, project):
+    """Even a reviewer that approves cannot close a run over an open comment."""
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner({"editor": ["APPROVED — reads well."], "author": [RESOLVED]})
+    result = Engine(config, runner=runner).run(max_rounds=1)
+    assert not result.approved
+    assert "comment/unresolved" in runner.prompts_for("author")[0]
+
+
+def test_resolving_a_comment_clears_the_block(config, project):
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner(
+        {"editor": ["Fix the comment.", "APPROVED."], "author": [RESOLVED]}
+    )
+    result = Engine(config, runner=runner).run(max_rounds=2)
+    assert result.approved
+
+
+def test_resolution_is_logged(config, project):
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner({"editor": ["Fix it."], "author": [RESOLVED]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    log = (project / "log.md").read_text(encoding="utf-8")
+    assert "human comments: 1 open" in log
+    assert "resolved @" in log
+    assert "Moved it." in log
+
+
+def test_writer_deleting_a_comment_is_logged(config, project):
+    """Deletion is the human's alone; a writer doing it must be visible."""
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner({"editor": ["Fix it."], "author": [CLEAN_DRAFT]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    log = (project / "log.md").read_text(encoding="utf-8")
+    assert "comment deleted by author" in log
+
+
+def test_comment_state_is_recorded_per_round(config, project):
+    (project / "draft.md").write_text(COMMENTED, encoding="utf-8")
+    runner = FakeRunner({"editor": ["Fix it."], "author": [RESOLVED]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    import json
+
+    record = json.loads(
+        (project / ".lobscribe/rounds/001-author.json").read_text(encoding="utf-8")
+    )
+    assert record["comments_before"][0]["resolution"] is None
+    assert record["comments_after"][0]["resolution"] == "Moved it."
+
+
+def test_steering_is_injected_from_the_project_file(config, project):
+    (project / "steering.md").write_text(
+        "<!-- notes -->\n\n## Steering\n\n- Cut the body in half.\n", encoding="utf-8"
+    )
+    runner = FakeRunner({"editor": ["APPROVED."]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    prompt = runner.prompts_for("editor")[0]
+    assert "Cut the body in half." in prompt
+    assert "STANDING INSTRUCTIONS" in prompt
+
+
+def test_steering_is_not_sent_to_the_writer(config, project):
+    """Steering says how to review; the writer acts on critique, not on it."""
+    (project / "steering.md").write_text(
+        "<!-- notes -->\n\n## Steering\n\n- Cut the body in half.\n", encoding="utf-8"
+    )
+    runner = FakeRunner({"editor": ["Needs work."], "author": [REVISED]})
+    Engine(config, runner=runner).run(max_rounds=1)
+    assert "Cut the body in half." not in runner.prompts_for("author")[0]
+
+
+# --------------------------------------------------------------- interrupts
+
+
+def test_first_interrupt_stops_after_the_current_round(config, project):
+    """Ctrl-C keeps the work already paid for rather than discarding it."""
+    engine = Engine(config, runner=None)
+    runner = FakeRunner({"editor": ["No.", "No."], "author": [REVISED, REVISED]})
+
+    def interrupting(**kwargs):
+        result = runner(**kwargs)
+        if kwargs["role"].name == "author":
+            engine.request_stop()
+        return result
+
+    engine._run_role = interrupting
+    result = engine.run(max_rounds=5)
+
+    assert result.rounds == 1  # stopped after round 1, not run to the limit
+    assert not result.approved
+    assert "interrupted after round 1" in result.stopped_reason
+    assert "--resume" in result.stopped_reason
+
+
+def test_interrupted_round_is_recorded_for_resume(config, project):
+    engine = Engine(config, runner=None)
+    runner = FakeRunner({"editor": ["No."], "author": [REVISED]})
+
+    def interrupting(**kwargs):
+        result = runner(**kwargs)
+        if kwargs["role"].name == "author":
+            engine.request_stop()
+        return result
+
+    engine._run_role = interrupting
+    engine.run(max_rounds=5)
+    assert state.load(project / ".lobscribe/state.json")["round"] == 1
+
+
+def test_second_interrupt_escalates_to_abort(config):
+    engine = Engine(config, runner=FakeRunner({}))
+    first = engine.request_stop()
+    second = engine.request_stop()
+    assert engine.stop_requested and not_abort(first)
+    assert engine.abort_requested
+    assert "abort" in second
+
+
+def not_abort(message: str) -> bool:
+    return "again" in message
+
+
+def test_abort_during_a_phase_ends_the_run_cleanly(config, project):
+    """An aborted phase is a stop, not a crash, and points at --resume."""
+    from lobscribe.claude import Aborted
+
+    def runner(*, config, role, prompt, system_prompt, settings, agents=(), **_kw):
+        raise Aborted(f"role {role.name!r} was interrupted")
+
+    result = Engine(config, runner=runner).run(max_rounds=2)
+    assert not result.approved
+    assert "aborted during editor" in result.stopped_reason
+    assert "--resume" in result.stopped_reason
+
+
+def test_phase_duration_and_tool_use_are_logged(config, project):
+    from lobscribe.claude import RoleResult
+
+    def runner(*, config, role, prompt, system_prompt, settings, agents=(), **_kw):
+        return RoleResult(
+            text="APPROVED." if role.name == "editor" else REVISED,
+            cost_usd=0.1,
+            tool_uses={"Read": 4, "Grep": 1},
+        )
+
+    Engine(config, runner=runner).run(max_rounds=1)
+    log = (project / "log.md").read_text(encoding="utf-8")
+    assert "editor finished in" in log
+    assert "Read x4, Grep x1" in log

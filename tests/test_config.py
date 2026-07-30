@@ -23,7 +23,7 @@ def test_loads_roles_spec_and_targets(config, project):
 
 def test_paths_resolve_relative_to_the_config_file(config, project):
     assert config.reviewer.prompt == project / "prompts/editor.md"
-    assert config.reviewer.guidance == project / "guidance/editor.md"
+    assert config.project.steering == project / "steering.md"
     assert config.project.state_dir == project / ".lobscribe"
 
 

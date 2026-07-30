@@ -10,6 +10,7 @@ draft = "draft.md"
 scratch = "scratch.md"
 transcript = "log.md"
 state_dir = ".lobscribe"
+steering = "steering.md"   # human-owned; injected into the reviewer every round
 
 [loop]
 max_rounds = 8
@@ -20,10 +21,9 @@ gate_approval_on_lint = true
 
 [roles.editor]
 prompt = "prompts/editor.md"
-tools = ["Read", "Edit"]
+tools = ["Read", "Grep", "Glob", "Edit"]   # Grep/Glob are read-only
 writable = ["scratch.md"]
 budget_usd = 2.0
-guidance = "guidance/editor.md"
 
 [roles.author]
 prompt = "prompts/author.md"

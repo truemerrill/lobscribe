@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import shutil
+import signal
 import sys
 from importlib import resources
 from pathlib import Path
@@ -127,13 +128,32 @@ def run(config_path: Path | None, rounds: int | None, resume: bool, no_assets: b
         )
 
     engine = Engine(config, _echo)
-    result = engine.run(max_rounds=rounds, resume=resume, build_assets=not no_assets)
+
+    def on_interrupt(_signum, _frame):
+        message = engine.request_stop()
+        click.echo("\n" + click.style(f"interrupt: {message}", fg="yellow"), err=True)
+
+    previous = signal.signal(signal.SIGINT, on_interrupt)
+    try:
+        result = engine.run(max_rounds=rounds, resume=resume, build_assets=not no_assets)
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
     click.echo("")
     if result.approved:
-        click.echo(click.style("approved", fg="green", bold=True) + f" after {result.rounds} round(s)")
+        click.echo(
+            click.style("approved", fg="green", bold=True)
+            + f" after {result.rounds} round(s)"
+        )
+    elif engine.stop_requested:
+        click.echo(
+            click.style("stopped", fg="yellow", bold=True) + f": {result.stopped_reason}"
+        )
     else:
-        click.echo(click.style("not approved", fg="yellow", bold=True) + f": {result.stopped_reason}")
+        click.echo(
+            click.style("not approved", fg="yellow", bold=True)
+            + f": {result.stopped_reason}"
+        )
     click.echo(f"cost: ${result.total_cost:.4f}")
     click.echo(f"lint: {result.final_lint.summary()}")
     if not result.approved:
@@ -164,7 +184,7 @@ def lint(config_path: Path | None, draft_path: Path | None, quiet: bool) -> None
         path.read_text(encoding="utf-8"), config.spec, root=config.root
     )
     click.echo(f"{path}:")
-    click.echo(report.render(show_passed=not quiet))
+    click.echo(report.render(show_passed=not quiet, color=True))
     if report.errors:
         sys.exit(1)
 
@@ -219,7 +239,7 @@ def publish(
 
     report = lint_mod.lint(draft, config.spec, root=config.root)
     if report.errors and not allow_lint_errors:
-        click.echo(report.render(show_passed=False))
+        click.echo(report.render(show_passed=False, color=True))
         raise LobscribeError(
             f"{len(report.errors)} spec error(s); refusing to publish. "
             "Fix them, or pass --allow-lint-errors to publish anyway."

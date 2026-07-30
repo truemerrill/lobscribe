@@ -42,7 +42,6 @@ class RoleConfig:
     tools: tuple[str, ...]
     writable: tuple[str, ...]
     budget_usd: float | None = None
-    guidance: Path | None = None
     model: str | None = None
 
 
@@ -104,6 +103,10 @@ class ProjectConfig:
     # Roles must be able to read it and must never be able to edit it, so it cannot
     # be quietly "corrected" into agreeing with the draft.
     protected: tuple[str, ...] = ()
+    # Human-owned steering for the review, injected into the reviewer's message
+    # every round. Reviewer-only by design: it says how to review, which is not
+    # a thing the writer acts on.
+    steering: Path | None = None
 
     @property
     def rounds_dir(self) -> Path:
@@ -228,6 +231,11 @@ def load_config(path: Path | None = None, *, start: Path | None = None) -> Confi
         transcript=_rel_path(root, project_raw.get("transcript", "log.md"), "project.transcript"),
         state_dir=state_dir,
         protected=_str_tuple(project_raw.get("protected"), "project.protected"),
+        steering=(
+            _rel_path(root, project_raw["steering"], "project.steering")
+            if project_raw.get("steering")
+            else None
+        ),
     )
 
     loop_raw = _table(raw, "loop")
@@ -252,19 +260,18 @@ def load_config(path: Path | None = None, *, start: Path | None = None) -> Confi
             raise ConfigError(f"[roles.{role_name}] must be a table")
         if "prompt" not in entry:
             raise ConfigError(f"[roles.{role_name}] needs a `prompt` path")
-        guidance = entry.get("guidance")
         budget = entry.get("budget_usd")
+        if "guidance" in entry:
+            raise ConfigError(
+                f"[roles.{role_name}].guidance was removed; steering is now a single "
+                'project-level file. Use `steering = "steering.md"` under [project].'
+            )
         roles[role_name] = RoleConfig(
             name=role_name,
             prompt=_rel_path(root, entry["prompt"], f"roles.{role_name}.prompt"),
             tools=_str_tuple(entry.get("tools", ["Read", "Edit"]), f"roles.{role_name}.tools"),
             writable=_str_tuple(entry.get("writable"), f"roles.{role_name}.writable"),
             budget_usd=float(budget) if budget is not None else None,
-            guidance=(
-                _rel_path(root, guidance, f"roles.{role_name}.guidance")
-                if guidance is not None
-                else None
-            ),
             model=entry.get("model"),
         )
 
@@ -356,10 +363,9 @@ def check_paths(config: Config) -> list[str]:
     for role in config.roles.values():
         if not role.prompt.is_file():
             problems.append(f"roles.{role.name}.prompt missing: {role.prompt}")
-        if role.guidance is not None and not role.guidance.is_file():
-            problems.append(
-                f"roles.{role.name}.guidance missing: {role.guidance} (it will be skipped)"
-            )
+    steering = config.project.steering
+    if steering is not None and not steering.is_file():
+        problems.append(f"project.steering missing: {steering} (it will be skipped)")
     for agent in config.agents:
         if not agent.definition.is_file():
             problems.append(f"agents.{agent.name}.definition missing: {agent.definition}")

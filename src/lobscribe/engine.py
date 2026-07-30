@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from collections.abc import Callable
 from pathlib import Path
 
-from . import claude, lint as lint_mod, scope, state
+from . import claude, comments as comments_mod, lint as lint_mod, progress, scope, state
 from .config import Config, RoleConfig
 from .errors import ClaudeError, LobscribeError
 from .lint import LintReport
@@ -71,12 +71,12 @@ def extract_document(text: str) -> str:
     return text[match.start() :].strip() + "\n"
 
 
-def read_guidance(path: Path | None) -> str:
-    """Load a human-owned steering file, ignoring its own usage instructions.
+def read_steering(path: Path | None) -> str:
+    """Load the human-owned steering file, ignoring its own usage instructions.
 
-    Guidance files carry HTML-comment instructions explaining what they are for.
-    Those must not reach the model, and a file containing nothing else must inject
-    nothing at all.
+    The file ships with HTML-comment instructions explaining what it is for. Those
+    must not reach the model, and an untouched template — comments and a heading
+    and nothing else — must inject nothing at all.
     """
     if path is None or not path.is_file():
         return ""
@@ -147,18 +147,22 @@ def compose_reviewer_prompt(
     config: Config,
     draft: str,
     report: LintReport,
-    guidance: str,
+    steering: str,
+    comments: list[comments_mod.Comment] | None = None,
 ) -> str:
     project = config.project
     parts: list[str] = []
-    if guidance:
+    if steering:
         parts.append(
-            "STANDING GUIDANCE FROM THE SUPERVISING AUTHOR (the human running this "
-            "review). Treat these as high-priority directives for this and every "
-            "future round; where they conflict with your own default preferences, "
-            "they take precedence:\n\n" + guidance + "\n\n---"
+            "STANDING INSTRUCTIONS FROM THE SUPERVISING AUTHOR (the human running "
+            "this review). Treat these as high-priority directives for this and "
+            "every future round; where they conflict with your own default "
+            "preferences, they take precedence:\n\n" + steering + "\n\n---"
         )
     parts.append(f"Here is the current draft of {project.name}:\n\n{draft}")
+    block = comments_mod.render_for_prompt(comments or [], for_writer=False)
+    if block:
+        parts.append(block)
     parts.append(lint_block(report, gated=config.loop.gate_approval_on_lint))
     parts.append(
         f"The shared working notes live in `{project.scratch.name}`. Review the draft "
@@ -176,12 +180,16 @@ def compose_writer_prompt(
     draft: str,
     critique: str,
     report: LintReport,
+    comments: list[comments_mod.Comment] | None = None,
 ) -> str:
     project = config.project
     parts = [
         f"Here is your current draft:\n\n{draft}",
         f"Here is the reviewer's feedback:\n\n{critique}",
     ]
+    block = comments_mod.render_for_prompt(comments or [], for_writer=True)
+    if block:
+        parts.append(block)
     if not report.ok:
         parts.append(lint_block(report, gated=config.loop.gate_approval_on_lint))
     instructions = [
@@ -216,6 +224,22 @@ class Engine:
         self.transcript = Transcript(config, self.echo)
         # Injectable so the loop can be tested without spawning Claude.
         self._run_role = runner or claude.run_role
+        # Ctrl-C is cooperative: the first one asks the loop to stop at the end of
+        # the current phase so the work already paid for is kept; the second gives
+        # up on that and kills the child.
+        self.stop_requested = False
+        self.abort_requested = False
+
+    def request_stop(self) -> str:
+        """Escalating interrupt. Returns a message for the operator."""
+        if self.stop_requested:
+            self.abort_requested = True
+            return "aborting now; the current phase will be discarded"
+        self.stop_requested = True
+        return (
+            "finishing the current phase, then stopping "
+            "(press Ctrl-C again to abort immediately)"
+        )
 
     # ------------------------------------------------------------------ helpers
 
@@ -270,19 +294,76 @@ class Engine:
         settings = scope.build_settings(self.config, role)
         system_prompt = self._system_prompt(role)
         guard = scope.WriteGuard.for_phase(self.config, role)
+
+        status = progress.StatusLine(role.name)
+
+        def on_event(event: claude.StreamEvent) -> None:
+            if event.kind == "tool_use":
+                status.activity(progress.describe_tool(event.tool, event.tool_input))
+            elif event.kind == "thinking":
+                status.activity("thinking")
+            elif event.kind == "text":
+                status.activity("writing")
+            elif event.kind == "tokens":
+                status.tokens(event.tokens)
+
         with guard:
-            result = self._run_role(
-                config=self.config,
-                role=role,
-                prompt=prompt,
-                system_prompt=system_prompt,
-                settings=settings,
-                agents=scope.delegated_agents(self.config, role),
+            with status:
+                result = self._run_role(
+                    config=self.config,
+                    role=role,
+                    prompt=prompt,
+                    system_prompt=system_prompt,
+                    settings=settings,
+                    agents=scope.delegated_agents(self.config, role),
+                    on_event=on_event,
+                    should_abort=lambda: self.abort_requested,
+                )
+            summary = result.tool_summary()
+            self.transcript.note(
+                f"  {role.name} finished in {progress.format_duration(status.elapsed)}"
+                + (f" · {summary}" if summary else "")
             )
+
         violations = [str(v.path) for v in guard.violations]
         if guard.violations:
             self.transcript.note(guard.report())
         return result, violations
+
+    def _report_comments(self, found: list[comments_mod.Comment], round_no: int) -> None:
+        """Log which human comments are outstanding going into a round."""
+        if not found:
+            return
+        outstanding = comments_mod.open_comments(found)
+        self.transcript.note(
+            f"  human comments: {len(outstanding)} open, "
+            f"{len(found) - len(outstanding)} resolved"
+        )
+        for comment in outstanding:
+            where = f"line {comment.line}"
+            if comment.section:
+                where += f" ({comment.section})"
+            self.transcript.note(f"    open @ {where}: {comment.text[:100]}")
+
+    def _report_comment_changes(
+        self,
+        before: list[comments_mod.Comment],
+        after: list[comments_mod.Comment],
+    ) -> None:
+        """Log resolutions, and flag any comment the writer deleted.
+
+        Deletion is the human's prerogative alone. Comparing across the single
+        writer phase keeps legitimate between-run deletions out of the comparison.
+        """
+        for comment in comments_mod.newly_resolved(before, after):
+            self.transcript.note(
+                f"    resolved @ line {comment.line}: {comment.resolution}"
+            )
+        for comment in comments_mod.deleted_between(before, after):
+            self.transcript.note(
+                f"    ! comment deleted by {self.config.writer.name} "
+                f"(was line {comment.line}): {comment.text[:100]}"
+            )
 
     def _record(self, round_no: int, *, approved: bool, total_cost: float) -> None:
         """Persist run progress so `--resume` can continue from here."""
@@ -351,16 +432,28 @@ class Engine:
             report = self.lint_draft()
             self.transcript.lint(report, label="automated checks")
 
-            guidance = read_guidance(config.reviewer.guidance)
-            if guidance:
+            steering = read_steering(config.project.steering)
+            if steering:
                 self.transcript.quiet_note(
-                    f"(injected standing guidance from {config.reviewer.guidance})"
+                    f"(injected standing instructions from {config.project.steering})"
                 )
 
             draft = self.read_draft()
-            prompt = compose_reviewer_prompt(config, draft, report, guidance)
+            before_comments = comments_mod.parse(draft)
+            self._report_comments(before_comments, round_no)
+            prompt = compose_reviewer_prompt(
+                config, draft, report, steering, before_comments
+            )
             try:
                 review, violations = self._run_phase(config.reviewer, prompt)
+            except claude.Aborted:
+                stopped_reason = (
+                    f"aborted during {config.reviewer.name} on round {round_no}; "
+                    "`lobscribe run --resume` restarts this round"
+                )
+                self.transcript.note(stopped_reason)
+                self._record(round_no - 1, approved=False, total_cost=total_cost)
+                break
             except ClaudeError as exc:
                 total_cost += getattr(exc, "cost_usd", 0.0)
                 self.transcript.note(f"{config.reviewer.name} failed: {exc}")
@@ -380,6 +473,7 @@ class Engine:
                     "cost_usd": review.cost_usd,
                     "lint": [f.__dict__ for f in report.findings],
                     "violations": violations,
+                    "comments": [c.__dict__ for c in before_comments],
                 },
             )
 
@@ -415,9 +509,20 @@ class Engine:
 
             # ---------------------------------------------------------- revise
             self.transcript.heading(f"Round {round_no}: {config.writer.name}")
-            writer_prompt = compose_writer_prompt(config, draft, critique, report)
+            writer_prompt = compose_writer_prompt(
+                config, draft, critique, report, before_comments
+            )
             try:
                 revision, writer_violations = self._run_phase(config.writer, writer_prompt)
+            except claude.Aborted:
+                stopped_reason = (
+                    f"aborted during {config.writer.name} on round {round_no}; the "
+                    "draft may be partially revised — `lobscribe run --resume` continues"
+                )
+                self.transcript.note(stopped_reason)
+                outcomes.append(outcome)
+                self._record(round_no, approved=False, total_cost=total_cost)
+                break
             except ClaudeError as exc:
                 # A writer with Edit access may already have revised the draft in
                 # place before the call failed, so the draft is re-checked rather
@@ -459,6 +564,9 @@ class Engine:
             self.transcript.note(
                 f"  cost ${revision.cost_usd:.4f} (run total ${total_cost:.4f})"
             )
+            after_comments = comments_mod.parse(self.read_draft())
+            self._report_comment_changes(before_comments, after_comments)
+
             report_after = self.lint_draft()
             outcome.lint_after = report_after
             self.transcript.lint(report_after, label="automated checks after revision")
@@ -471,12 +579,22 @@ class Engine:
                     "cost_usd": revision.cost_usd,
                     "lint_after": [f.__dict__ for f in report_after.findings],
                     "violations": writer_violations,
+                    "comments_before": [c.__dict__ for c in before_comments],
+                    "comments_after": [c.__dict__ for c in after_comments],
                 },
             )
             outcomes.append(outcome)
             report = report_after
 
             self._record(round_no, approved=False, total_cost=total_cost)
+
+            if self.stop_requested:
+                stopped_reason = (
+                    f"interrupted after round {round_no}; "
+                    "`lobscribe run --resume` continues from here"
+                )
+                self.transcript.note(stopped_reason)
+                break
 
         self.transcript.note(f"\n{stopped_reason}. Total cost ${total_cost:.4f}.")
         return RunResult(

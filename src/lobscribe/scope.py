@@ -107,8 +107,8 @@ def protected_patterns(config: Config) -> tuple[str, ...]:
     paths: list[Path] = [config.path]
     for role in config.roles.values():
         paths.append(role.prompt)
-        if role.guidance is not None:
-            paths.append(role.guidance)
+    if config.project.steering is not None:
+        paths.append(config.project.steering)
     for agent in config.agents:
         paths.append(agent.definition)
     patterns = [_rule_path(root, p) for p in paths]

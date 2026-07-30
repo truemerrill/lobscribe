@@ -58,11 +58,11 @@ def test_no_role_may_edit_the_config_or_prompts(config):
         assert "Edit(./prompts/author.md)" in deny
 
 
-def test_no_role_may_edit_the_human_guidance(config):
+def test_no_role_may_edit_the_steering_file(config):
     """A role that could rewrite its own instructions could escape them."""
     for role in config.roles.values():
         deny = scope.build_settings(config, role)["permissions"]["deny"]
-        assert "Edit(./guidance/editor.md)" in deny
+        assert "Edit(./steering.md)" in deny
 
 
 def test_denied_tools_and_bash_patterns_are_included(config):

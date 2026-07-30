@@ -84,7 +84,8 @@ def test_argv_contains_the_expected_flags(config, tmp_path: Path):
     assert argv[0:3] == ["claude", "-p", "review this"]
     assert "--append-system-prompt" in argv
     assert argv[argv.index("--settings") + 1] == str(settings)
-    assert argv[argv.index("--output-format") + 1] == "json"
+    assert argv[argv.index("--output-format") + 1] == "stream-json"
+    assert "--verbose" in argv  # stream-json requires it
     assert argv[argv.index("--max-budget-usd") + 1] == "1.0"
 
 
@@ -164,3 +165,44 @@ def test_settings_are_written_where_the_flag_points(config):
     path = claude.write_settings(config, config.reviewer, {"permissions": {"deny": ["X"]}})
     assert path.name == "settings-editor.json"
     assert json.loads(path.read_text(encoding="utf-8"))["permissions"]["deny"] == ["X"]
+
+
+# ----------------------------------------------------------- stream decoding
+
+
+def test_tool_use_event_carries_name_and_input():
+    event = claude.decode_event({
+        "type": "assistant",
+        "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "src/a.py"}}
+        ]},
+    })
+    assert event.kind == "tool_use"
+    assert event.tool == "Read"
+    assert event.tool_input["file_path"] == "src/a.py"
+
+
+def test_token_estimate_event_is_decoded():
+    event = claude.decode_event({"type": "system", "estimated_tokens": 48000})
+    assert event.kind == "tokens"
+    assert event.tokens == 48000
+
+
+def test_thinking_and_text_events_are_distinguished():
+    thinking = claude.decode_event(
+        {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": ""}]}}
+    )
+    text = claude.decode_event(
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "hello"}]}}
+    )
+    assert thinking.kind == "thinking"
+    assert text.kind == "text" and text.text == "hello"
+
+
+def test_unknown_event_is_ignored():
+    assert claude.decode_event({"type": "rate_limit_event", "rate_limit_info": {}}) is None
+
+
+def test_tool_summary_counts_uses():
+    result = claude.RoleResult(text="x", tool_uses={"Read": 12, "Grep": 3})
+    assert result.tool_summary() == "Read x12, Grep x3"

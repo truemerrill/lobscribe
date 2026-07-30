@@ -9,6 +9,12 @@ Design notes worth keeping:
   generated file is also a useful artifact: it shows exactly what scoping a phase
   ran under.
 * **stderr is kept separate** from stdout so a warning can never corrupt the JSON.
+* **Output is streamed, not captured.** `--output-format stream-json` emits one
+  JSON event per line and ends with the same `result` object the plain `json`
+  format returns, so nothing is lost by streaming — but the caller can watch tool
+  calls arrive instead of staring at a blank terminal for minutes. Streaming also
+  means holding the child in a `Popen`, which is what makes an orderly Ctrl-C
+  possible: the process can be terminated rather than orphaned.
 """
 
 from __future__ import annotations
@@ -16,6 +22,8 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,6 +44,29 @@ class RoleResult:
     session_id: str | None = None
     subtype: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
+    tool_uses: dict[str, int] = field(default_factory=dict)
+
+    def tool_summary(self) -> str:
+        """e.g. "Read x12, Grep x3" — what the role actually did."""
+        if not self.tool_uses:
+            return ""
+        ordered = sorted(self.tool_uses.items(), key=lambda kv: (-kv[1], kv[0]))
+        return ", ".join(f"{name} x{count}" for name, count in ordered)
+
+
+class Aborted(ClaudeError):
+    """The run was interrupted by the operator."""
+
+
+@dataclass
+class StreamEvent:
+    """One decoded event from the role's output stream."""
+
+    kind: str
+    tool: str = ""
+    tool_input: dict[str, Any] = field(default_factory=dict)
+    text: str = ""
+    tokens: int = 0
 
 
 def parse_agent_definition(path: Path) -> dict[str, Any]:
@@ -116,7 +147,9 @@ def build_argv(
     if system_prompt.strip():
         argv += ["--append-system-prompt", system_prompt]
     argv += ["--settings", str(settings_path)]
-    argv += ["--output-format", "json"]
+    # stream-json ends with the same `result` object plain json would return, so
+    # streaming costs nothing and buys live progress plus a killable child.
+    argv += ["--output-format", "stream-json", "--verbose"]
     if role.model:
         argv += ["--model", role.model]
     if role.budget_usd is not None:
@@ -130,6 +163,39 @@ def build_argv(
     return argv
 
 
+def decode_event(payload: dict[str, Any]) -> StreamEvent | None:
+    """Turn one stream-json line into something a progress display can use."""
+    kind = payload.get("type")
+
+    if kind == "assistant":
+        for block in payload.get("message", {}).get("content", []) or []:
+            block_type = block.get("type")
+            if block_type == "tool_use":
+                return StreamEvent(
+                    kind="tool_use",
+                    tool=str(block.get("name") or ""),
+                    tool_input=block.get("input") or {},
+                )
+            if block_type == "thinking":
+                return StreamEvent(kind="thinking")
+            if block_type == "text" and (block.get("text") or "").strip():
+                return StreamEvent(kind="text", text=block["text"].strip())
+        return None
+
+    if kind == "user":
+        return StreamEvent(kind="tool_result")
+
+    if kind == "system":
+        tokens = payload.get("estimated_tokens")
+        if isinstance(tokens, int):
+            return StreamEvent(kind="tokens", tokens=tokens)
+        return None
+
+    if kind == "result":
+        return StreamEvent(kind="result")
+    return None
+
+
 def run_role(
     *,
     config: Config,
@@ -141,8 +207,14 @@ def run_role(
     timeout: float | None = None,
     executable: str = "claude",
     env: dict[str, str] | None = None,
+    on_event: Callable[[StreamEvent], None] | None = None,
+    should_abort: Callable[[], bool] | None = None,
 ) -> RoleResult:
     """Run one role's turn to completion and return its final text.
+
+    Events are reported to `on_event` as they arrive. `should_abort` is polled
+    between events; returning True terminates the child and raises Aborted, so a
+    Ctrl-C does not leave an orphaned process still spending money.
 
     Raises BudgetExceeded when the role hit its cost cap, ClaudeError for any
     other failure. The caller decides whether that ends the run.
@@ -159,24 +231,80 @@ def run_role(
     )
 
     try:
-        completed = subprocess.run(
+        process = subprocess.Popen(
             argv,
             cwd=config.root,
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             env=env,
-            check=False,
+            bufsize=1,
         )
     except FileNotFoundError as exc:
         raise ClaudeError(
             f"could not run {executable!r}; is Claude Code installed and on PATH?"
         ) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise ClaudeError(f"role {role.name!r} timed out after {timeout}s") from exc
 
-    return interpret(completed.returncode, completed.stdout, completed.stderr, role)
+    deadline = time.monotonic() + timeout if timeout else None
+    final: dict[str, Any] | None = None
+    tool_uses: dict[str, int] = {}
+    aborted = False
+
+    try:
+        assert process.stdout is not None
+        for line in process.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # a stray non-JSON line is noise, not a failure
+            if isinstance(payload, dict) and payload.get("type") == "result":
+                final = payload
+
+            event = decode_event(payload) if isinstance(payload, dict) else None
+            if event is not None:
+                if event.kind == "tool_use" and event.tool:
+                    tool_uses[event.tool] = tool_uses.get(event.tool, 0) + 1
+                if on_event is not None:
+                    on_event(event)
+
+            if should_abort is not None and should_abort():
+                aborted = True
+                break
+            if deadline is not None and time.monotonic() > deadline:
+                _terminate(process)
+                raise ClaudeError(f"role {role.name!r} timed out after {timeout}s")
+    except KeyboardInterrupt:
+        _terminate(process)
+        raise
+    finally:
+        if aborted:
+            _terminate(process)
+
+    if aborted:
+        raise Aborted(f"role {role.name!r} was interrupted before it finished")
+
+    stderr = (process.stderr.read() if process.stderr else "") or ""
+    returncode = process.wait()
+    stdout = json.dumps(final) if final is not None else ""
+    result = interpret(returncode, stdout, stderr, role)
+    result.tool_uses = tool_uses
+    return result
+
+
+def _terminate(process: subprocess.Popen) -> None:
+    """Stop the child, escalating if it ignores the polite request."""
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
 
 
 def interpret(returncode: int, stdout: str, stderr: str, role: RoleConfig) -> RoleResult:

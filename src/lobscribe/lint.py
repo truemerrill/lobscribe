@@ -16,6 +16,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import click
+
+from . import comments as comments_mod
 from . import markers
 from .spec import DocumentSpec
 
@@ -58,10 +61,14 @@ class Finding:
     message: str
     line: int | None = None
 
-    def render(self) -> str:
+    def render(self, *, color: bool = False) -> str:
         where = f"line {self.line}: " if self.line else ""
         mark = "✗" if self.severity == ERROR else "⚠"
-        return f"  {mark} {where}{self.message}  [{self.code}]"
+        code = f"[{self.code}]"
+        if color:
+            mark = click.style(mark, fg="red" if self.severity == ERROR else "yellow", bold=True)
+            code = click.style(code, dim=True)
+        return f"  {mark} {where}{self.message}  {code}"
 
 
 @dataclass
@@ -91,24 +98,34 @@ class LintReport:
         """True when nothing blocks approval. Warnings do not block."""
         return not self.errors
 
-    def render(self, *, show_passed: bool = True) -> str:
+    def render(self, *, show_passed: bool = True, color: bool = False) -> str:
+        """Render the report.
+
+        `color` is off by default and must stay that way for the transcript and
+        for the text handed to a model — ANSI escapes in either would be noise at
+        best. Only terminal output asks for it.
+        """
         lines: list[str] = []
         if show_passed and self.checked:
+            tick = click.style("✓", fg="green", bold=True) if color else "✓"
             for name in self.checked:
-                lines.append(f"  ✓ {name}")
+                lines.append(f"  {tick} {name}")
         ordered = sorted(
             self.findings,
             key=lambda f: (f.severity != ERROR, f.line if f.line is not None else 0),
         )
-        lines.extend(f.render() for f in ordered)
+        lines.extend(f.render(color=color) for f in ordered)
         n_err, n_warn = len(self.errors), len(self.warnings)
         if n_err or n_warn:
-            lines.append(
+            summary = (
                 f"  {n_err} error{'s' if n_err != 1 else ''}, "
                 f"{n_warn} warning{'s' if n_warn != 1 else ''}"
             )
+            if color:
+                summary = click.style(summary, fg="red" if n_err else "yellow")
+            lines.append(summary)
         else:
-            lines.append("  clean")
+            lines.append(click.style("  clean", fg="green") if color else "  clean")
         return "\n".join(lines)
 
     def summary(self) -> str:
@@ -119,10 +136,17 @@ class LintReport:
 
 
 def _prose_lines(text: str) -> list[str]:
-    """Lines with code and display math blanked out, preserving line numbering."""
-    lines = text.splitlines()
-    mask = markers.code_mask(text)
-    return ["" if mask[i] else line for i, line in enumerate(lines)]
+    """Lines with code, display math, and HTML comments blanked out.
+
+    Line numbering is preserved throughout so findings still point at the right
+    place. Comments are masked because they are never published: a human comment
+    reading "it is worth noting this is unclear" must not be reported as filler
+    prose in the author's own writing.
+    """
+    masked = comments_mod.mask(text)
+    lines = masked.splitlines()
+    code = markers.code_mask(text)
+    return ["" if (i < len(code) and code[i]) else line for i, line in enumerate(lines)]
 
 
 def _finditer_lines(
@@ -235,6 +259,7 @@ def lint(text: str, spec: DocumentSpec, *, root: Path | None = None) -> LintRepo
     _check_citations(report, spec, prose, flow, ref_span)
     _check_equations(report, text, spec, flow)
     _check_document(report, text, spec, flow, math_free)
+    _check_comments(report, text)
     return report
 
 
@@ -685,3 +710,37 @@ def _check_bare_scripts(report: LintReport, math_free: Flow, cap: int = 5) -> No
             f"and {len(hits) - cap} more script(s) written outside math",
             hits[cap][0],
         )
+
+
+def _check_comments(report: LintReport, text: str) -> None:
+    """Open human comments block approval; a resolved pair does not.
+
+    The human writes these into the draft and deletes them when satisfied. An
+    unresolved one is an outstanding instruction, so it is an error in exactly the
+    same sense a dangling citation is — the document is not finished.
+    """
+    found = comments_mod.parse(text)
+    for lineno, body in comments_mod.orphan_resolutions(text):
+        report.error(
+            "comment/orphan-resolution",
+            f"resolution “{body[:80]}” has no comment directly above it; a "
+            "resolution must be appended beneath the comment it answers",
+            lineno,
+        )
+    if not found:
+        return
+
+    outstanding = comments_mod.open_comments(found)
+    for comment in outstanding:
+        report.error(
+            "comment/unresolved",
+            f"human comment is unresolved: “{comment.text[:100]}”",
+            comment.line,
+        )
+    resolved = len(found) - len(outstanding)
+    if resolved:
+        report.checked.append(
+            f"human comments ({resolved} resolved, {len(outstanding)} open)"
+        )
+    elif not outstanding:
+        report.checked.append("human comments (none)")

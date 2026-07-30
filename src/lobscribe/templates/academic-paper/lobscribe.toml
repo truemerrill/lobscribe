@@ -9,6 +9,7 @@ draft = "draft.md"          # the document under revision (loop-owned)
 scratch = "scratch.md"      # shared working notes; never published
 transcript = "log.md"        # human-readable run log
 state_dir = ".lobscribe"     # run state, per-round records, generated settings
+steering = "steering.md"     # human-owned; injected into the reviewer every round
 
 [loop]
 max_rounds = 15
@@ -25,10 +26,9 @@ gate_approval_on_lint = true
 
 [roles.editor]
 prompt = "prompts/editor.md"
-tools = ["Read", "Edit"]
+tools = ["Read", "Grep", "Glob", "Edit"]   # Grep/Glob are read-only
 writable = ["scratch.md"]    # may keep review notes, may NOT touch the draft
 budget_usd = 3.0
-guidance = "guidance/editor.md"   # human-owned steering, injected every round
 
 [roles.author]
 prompt = "prompts/author.md"

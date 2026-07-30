@@ -16,7 +16,7 @@ from typing import Any
 
 import requests
 
-from .. import markers, state
+from .. import comments as comments_mod, markers, state
 from ..errors import PublishError
 from .base import PublishResult, Target
 
@@ -132,7 +132,9 @@ class OutlineTarget(Target):
     def publish(self, draft: str, *, dry_run: bool = False) -> PublishResult:
         steps: list[str] = []
 
-        body = draft
+        body = comments_mod.strip(draft)
+        if body != draft:
+            steps.append("stripped human comments")
         if self.option("strip_markers", True):
             body = markers.strip_markers(body)
             steps.append("stripped section markers")

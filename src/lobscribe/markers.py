@@ -211,11 +211,16 @@ _IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
 
 def word_count(text: str) -> int:
-    """Count prose words, excluding code, display math, inline math, and images.
+    """Count prose words, excluding code, math, images, and HTML comments.
 
     Inline math counts as a single word so an equation-dense paragraph is not
-    penalised out of proportion to its prose content.
+    penalised out of proportion to its prose content. HTML comments are excluded
+    entirely: they are never published, so a human comment must not eat into the
+    document's word budget.
     """
+    from .comments import mask as _mask_comments
+
+    text = _mask_comments(text)
     lines = text.splitlines()
     mask = _fence_mask(lines)
     kept = [

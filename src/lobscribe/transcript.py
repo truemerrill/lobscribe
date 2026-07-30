@@ -73,9 +73,9 @@ class Transcript:
         self._write(f"\n**{role} said:**\n\n{text}\n")
 
     def lint(self, report: LintReport, *, label: str = "lint") -> None:
-        rendered = report.render()
-        self._write(f"\n**{label}**\n\n```\n{rendered}\n```\n")
-        self.echo(rendered)
+        # The file gets plain text; only the terminal gets escape codes.
+        self._write(f"\n**{label}**\n\n```\n{report.render()}\n```\n")
+        self.echo(report.render(color=True))
 
     # ------------------------------------------------------------------ records
 

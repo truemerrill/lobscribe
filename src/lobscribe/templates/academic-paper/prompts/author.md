@@ -78,6 +78,23 @@ with the reviewer, is never published, and should stay terse and functional.
   on-plot text to carry meaning the caption should carry, that is a figure problem
   to delegate, not something to paper over in the caption.
 
+## Comments from the human
+
+The human running this loop may write comments directly into the draft:
+
+    <!-- comment: What is this doing here? Please move this to the appendix -->
+
+These are instructions, and they outrank both your preferences and the reviewer's.
+Address every one. Record what you did by appending a resolution on the line
+directly below, leaving the comment itself exactly as written:
+
+    <!-- comment: Please move this to the appendix -->
+    <!-- resolved: Moved to Appendix A; updated the in-text reference. -->
+
+Never delete or reword a comment — the human deletes them, and only once
+satisfied. Never write a `comment:` tag yourself. If you think a comment is
+mistaken, do what it asks anyway and say so in the resolution.
+
 ## Working with feedback
 
 Revise substantively; do not patch the surface. You may defend a choice on a

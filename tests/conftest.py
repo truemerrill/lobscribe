@@ -13,6 +13,7 @@ name = "fixture"
 draft = "draft.md"
 scratch = "scratch.md"
 transcript = "log.md"
+steering = "steering.md"
 
 [loop]
 max_rounds = 3
@@ -21,10 +22,9 @@ writer = "author"
 
 [roles.editor]
 prompt = "prompts/editor.md"
-tools = ["Read", "Edit"]
+tools = ["Read", "Grep", "Glob", "Edit"]
 writable = ["scratch.md"]
 budget_usd = 1.0
-guidance = "guidance/editor.md"
 
 [roles.author]
 prompt = "prompts/author.md"
@@ -99,13 +99,12 @@ $$
 def project(tmp_path: Path) -> Path:
     """A minimal, valid lobscribe project with a clean draft."""
     (tmp_path / "prompts").mkdir()
-    (tmp_path / "guidance").mkdir()
     (tmp_path / "output").mkdir()
     (tmp_path / "lobscribe.toml").write_text(MINIMAL_CONFIG, encoding="utf-8")
     (tmp_path / "prompts/editor.md").write_text("You are the editor.\n", encoding="utf-8")
     (tmp_path / "prompts/author.md").write_text("You are the author.\n", encoding="utf-8")
-    (tmp_path / "guidance/editor.md").write_text(
-        "<!-- usage notes only -->\n\n## Guidance for the reviewer\n", encoding="utf-8"
+    (tmp_path / "steering.md").write_text(
+        "<!-- usage notes only -->\n\n## Steering for the reviewer\n", encoding="utf-8"
     )
     (tmp_path / "scratch.md").write_text("# Working notes\n", encoding="utf-8")
     (tmp_path / "draft.md").write_text(CLEAN_DRAFT, encoding="utf-8")
