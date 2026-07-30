@@ -68,16 +68,63 @@ def _rule_path(root: Path, path: Path) -> str:
 def sandbox_available() -> tuple[bool, str]:
     """Can the OS sandbox actually start here?
 
-    On Linux it needs bubblewrap and socat. Elsewhere we report unavailable
-    rather than guess, so `enabled = "auto"` degrades to a warning instead of a
-    hard failure on a machine that cannot support it.
+    Claude Code sandboxes on macOS, Linux and WSL2. The dependencies differ:
+    macOS uses the OS's own seatbelt (`sandbox-exec`, nothing to install), while
+    Linux and WSL2 need bubblewrap for confinement and socat for the network
+    proxy.
     """
-    if platform.system() != "Linux":
-        return False, f"OS sandbox is Linux-only (this is {platform.system()})"
-    missing = [tool for tool in ("bwrap", "socat") if shutil.which(tool) is None]
-    if missing:
-        return False, "missing sandbox dependencies: " + ", ".join(missing)
-    return True, "bubblewrap and socat present"
+    system = platform.system()
+    if system == "Darwin":
+        if shutil.which("sandbox-exec") is None:
+            return False, "sandbox-exec not found (expected at /usr/bin/sandbox-exec)"
+        return True, "macOS seatbelt sandbox"
+    if system == "Linux":  # includes WSL2
+        missing = [tool for tool in ("bwrap", "socat") if shutil.which(tool) is None]
+        if missing:
+            return False, "missing sandbox dependencies: " + ", ".join(missing)
+        return True, "bubblewrap and socat present"
+    return False, (
+        f"Claude Code sandboxing supports macOS, Linux and WSL2, not {system}"
+    )
+
+
+def install_hint() -> str:
+    """How to get a sandbox on this machine."""
+    system = platform.system()
+    if system == "Linux":
+        return "install them with `sudo apt install bubblewrap socat`"
+    if system == "Darwin":
+        return "sandbox-exec ships with macOS; a missing one suggests a broken install"
+    return "run lobscribe under WSL2, macOS, or Linux"
+
+
+def shell_capable(config: Config) -> tuple[str, ...]:
+    """Roles and agents that can run shell commands.
+
+    A `Bash`-capable role is the case where the absence of an OS sandbox actually
+    bites: permission rules only cover the paths they name, so a shell can write
+    anywhere on disk and reach the network regardless of them. An agent's tools
+    may be declared in its definition file rather than in config, so the file is
+    read; if it cannot be read, the agent is assumed shell-capable, because
+    failing closed is the only safe default for a containment check.
+    """
+    from . import claude
+
+    names: list[str] = []
+    for role in config.roles.values():
+        if "Bash" in role.tools:
+            names.append(f"role {role.name!r}")
+    for agent in config.agents:
+        tools: tuple[str, ...] | list[str] = agent.tools
+        if not tools:
+            try:
+                tools = claude.parse_agent_definition(agent.definition).get("tools", [])
+            except Exception:
+                names.append(f"agent {agent.name!r} (tools unknown)")
+                continue
+        if "Bash" in tools:
+            names.append(f"agent {agent.name!r}")
+    return tuple(names)
 
 
 def delegated_agents(config: Config, role: RoleConfig) -> tuple[AgentConfig, ...]:
@@ -171,16 +218,47 @@ def build_settings(config: Config, role: RoleConfig) -> dict[str, Any]:
     return settings
 
 
-def sandbox_note(config: Config) -> str | None:
-    """A warning to show when the sandbox was requested but cannot run."""
+def sandbox_status(config: Config) -> tuple[str, str | None]:
+    """Decide what to do about the sandbox: ("ok" | "warn" | "error", message).
+
+    Without an OS sandbox there is no path confinement and no network denial —
+    only the per-file permission rules, which cover the paths they name and
+    nothing else. That is a reasonable trade for a role holding Read and Edit. It
+    is not one for a role holding `Bash`, which can write anywhere on disk and
+    reach the network in one line of Python, so that combination is refused
+    unless the sandbox is explicitly turned off.
+    """
     if config.sandbox.enabled == "never":
-        return None
+        return "ok", None
+
     available, reason = sandbox_available()
     if available:
-        return None
+        return "ok", None
+
     if config.sandbox.enabled == "always":
-        return f"sandbox.enabled = \"always\" but the sandbox cannot start: {reason}"
-    return f"OS sandbox unavailable ({reason}); running with permission rules only"
+        return "error", (
+            f'sandbox.enabled = "always" but the sandbox cannot start: {reason}. '
+            f"To fix, {install_hint()}."
+        )
+
+    shells = shell_capable(config)
+    if shells:
+        return "error", (
+            f"OS sandbox unavailable ({reason}), but {', '.join(shells)} can run "
+            "shell commands. Permission rules cover only the files they name, so a "
+            "shell can still write anywhere on disk and reach the network. "
+            f"To fix, {install_hint()}, remove Bash from the tools above, or set "
+            'sandbox.enabled = "never" to accept the risk deliberately.'
+        )
+    return "warn", (
+        f"OS sandbox unavailable ({reason}); running with permission rules only. "
+        "Writes outside the project and network access are not blocked."
+    )
+
+
+def sandbox_note(config: Config) -> str | None:
+    """The message to show, if any. Kept for callers that only want text."""
+    return sandbox_status(config)[1]
 
 
 @dataclass

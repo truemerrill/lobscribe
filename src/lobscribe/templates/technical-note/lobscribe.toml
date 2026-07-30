@@ -32,10 +32,20 @@ writable = ["draft.md", "scratch.md"]
 budget_usd = 4.0
 
 [sandbox]
-enabled = "auto"
-network = false
+# The OS sandbox is the only layer that confines writes to this project and
+# denies network access. Without it the permission rules below still apply, but
+# they cover only the paths they name. Needs bubblewrap + socat on Linux/WSL2;
+# macOS uses its own seatbelt with nothing to install.
+#
+# "auto" degrades to a warning where unavailable — except when a role or agent
+# has Bash, which is refused outright, because a shell walks past path rules in
+# one line. Set "never" to accept that deliberately.
+enabled = "auto"             # auto | always | never
+network = false              # deny network egress (sandbox only)
 
 [deny]
+# A speed bump, not a control: these block the named commands, but a shell can
+# reach the network by other means. Real network denial comes from the sandbox.
 tools = ["WebFetch", "WebSearch"]
 bash = ["curl:*", "wget:*", "pip:*", "npm:*", "nc:*", "ssh:*", "scp:*"]
 

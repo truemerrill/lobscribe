@@ -436,8 +436,14 @@ def status(config_path: Path | None) -> None:
                 f"writes: {', '.join(agent.writable) or 'nothing'}"
             )
 
-    note = scope.sandbox_note(config)
-    click.echo(f"sandbox    {note if note else 'enabled'}")
+    level, note = scope.sandbox_status(config)
+    if level == "ok" and not note:
+        available, reason = scope.sandbox_available()
+        detail = reason if available else 'disabled by config ("never")'
+        click.echo("sandbox    " + click.style(detail, fg="green"))
+    else:
+        colour = "red" if level == "error" else "yellow"
+        click.echo("sandbox    " + click.style(note or "", fg=colour))
 
     click.echo(f"targets    {', '.join(sorted(config.targets)) or 'none configured'}")
     for tool in ("claude", "latexmk", "pandoc"):

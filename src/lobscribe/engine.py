@@ -435,10 +435,10 @@ class Engine:
         config = self.config
         limit = max_rounds if max_rounds is not None else config.loop.max_rounds
 
-        note = scope.sandbox_note(config)
-        if note is not None:
-            if config.sandbox.enabled == "always":
-                raise LobscribeError(note)
+        level, note = scope.sandbox_status(config)
+        if level == "error":
+            raise LobscribeError(note or "the OS sandbox is unavailable")
+        if note:
             self.echo(f"warning: {note}")
 
         self.transcript.start(resume=resume)

@@ -206,3 +206,76 @@ def test_guard_reverts_edits_to_protected_material(project: Path):
         source.write_text("# quietly corrected to match the draft\n", encoding="utf-8")
     assert source.read_text(encoding="utf-8") == "# ground truth\n"
     assert guard.violations
+
+
+# ------------------------------------------------------------- sandbox posture
+
+
+def test_macos_needs_no_bubblewrap(monkeypatch):
+    """seatbelt ships with the OS; requiring bwrap there refused a working sandbox."""
+    monkeypatch.setattr(scope.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(scope.shutil, "which", lambda n: "/usr/bin/sandbox-exec")
+    available, reason = scope.sandbox_available()
+    assert available and "seatbelt" in reason
+
+
+def test_linux_still_requires_its_dependencies(monkeypatch):
+    monkeypatch.setattr(scope.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(scope.shutil, "which", lambda n: None if n == "socat" else "/x")
+    available, reason = scope.sandbox_available()
+    assert not available and "socat" in reason
+
+
+def test_windows_is_unsupported(monkeypatch):
+    monkeypatch.setattr(scope.platform, "system", lambda: "Windows")
+    available, reason = scope.sandbox_available()
+    assert not available and "WSL2" in reason
+
+
+def unavailable(monkeypatch):
+    monkeypatch.setattr(scope, "sandbox_available", lambda: (False, "no sandbox here"))
+
+
+def test_no_sandbox_only_warns_without_a_shell(project, monkeypatch):
+    """Read+Edit roles are adequately covered by permission rules alone."""
+    path = project / "lobscribe.toml"
+    path.write_text(MINIMAL_CONFIG.replace('enabled = "never"', 'enabled = "auto"'), "utf-8")
+    config = load_config(path)
+    unavailable(monkeypatch)
+    level, note = scope.sandbox_status(config)
+    assert level == "warn"
+    assert "network access are not blocked" in note
+
+
+def test_no_sandbox_is_an_error_when_a_role_has_bash(project, monkeypatch):
+    path = project / "lobscribe.toml"
+    path.write_text(
+        MINIMAL_CONFIG.replace('enabled = "never"', 'enabled = "auto"').replace(
+            '"Agent", "Read", "Edit"', '"Read", "Edit", "Bash"'
+        ),
+        "utf-8",
+    )
+    config = load_config(path)
+    unavailable(monkeypatch)
+    level, note = scope.sandbox_status(config)
+    assert level == "error"
+    assert "role 'author'" in note
+    assert 'sandbox.enabled = "never"' in note  # the deliberate opt-out is offered
+
+
+def test_bash_in_an_agent_definition_counts(project, monkeypatch):
+    """The plotter declares Bash in its frontmatter, not in config."""
+    config = with_agent(project)
+    assert "agent 'plotter'" in scope.shell_capable(config)
+
+
+def test_an_unreadable_agent_is_assumed_shell_capable(project):
+    """A containment check must fail closed when it cannot tell."""
+    config = with_agent(project)
+    (project / "agents/plotter.md").unlink()
+    assert any("tools unknown" in name for name in scope.shell_capable(config))
+
+
+def test_never_opts_out_entirely(config, monkeypatch):
+    unavailable(monkeypatch)
+    assert scope.sandbox_status(config) == ("ok", None)
