@@ -224,3 +224,21 @@ def test_leading_h1_is_dropped_for_outline():
     """Outline renders the title itself, so a duplicate H1 would show twice."""
     assert _drop_leading_heading("# Title\n\nBody.\n") == "Body.\n"
     assert _drop_leading_heading("## Section\n\nBody.\n").startswith("## Section")
+
+
+def test_latex_defaults_to_the_builtin_converter(config, project, monkeypatch):
+    """Never pick pandoc as a side effect of it being installed: it renumbers
+    author figure labels and drops \\tag, breaking references in the prose."""
+    monkeypatch.setattr("lobscribe.targets.latex.shutil.which", lambda _n: "/usr/bin/pandoc")
+    config.targets["latex"].pop("converter", None)
+    result = targets.get_target("latex", config).publish(CLEAN_DRAFT)
+    assert "converted with the built-in converter" in result.steps
+    body = Path(result.artifact).read_text(encoding="utf-8")
+    assert r"\renewcommand{\thefigure}{A1}" in body
+
+
+def test_latex_auto_still_prefers_pandoc_when_asked(config, monkeypatch):
+    monkeypatch.setattr("lobscribe.targets.latex.shutil.which", lambda _n: None)
+    config.targets["latex"]["converter"] = "auto"
+    result = targets.get_target("latex", config).publish(CLEAN_DRAFT)
+    assert "converted with the built-in converter" in result.steps  # no pandoc present

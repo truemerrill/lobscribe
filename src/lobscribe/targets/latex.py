@@ -1,8 +1,13 @@
 """LaTeX target: convert, fill a template, and build a PDF.
 
-Replaces the hand-maintained Makefile the shell prototype used. The conversion
-step defaults to the built-in converter so nothing outside TeX needs installing;
-set `converter = "pandoc"` to use pandoc where it is available and preferred.
+Replaces the hand-maintained Makefile the shell prototype used.
+
+Conversion defaults to `builtin`, and deliberately does not sniff for pandoc.
+Pandoc knows nothing about the spec, so it renumbers author-assigned figure
+labels and drops manual equation tags — silently breaking every `Figure A1` and
+`Eq. (4)` in the prose. Choosing that as a side effect of what happens to be
+installed would make the output depend on the machine, so `auto` and `pandoc`
+are opt-in.
 """
 
 from __future__ import annotations
@@ -43,7 +48,7 @@ class LatexTarget(Target):
 
     def publish(self, draft: str, *, dry_run: bool = False) -> PublishResult:
         steps: list[str] = []
-        converter = str(self.option("converter", "auto"))
+        converter = str(self.option("converter", "builtin"))
         body = self._convert(draft, converter, steps)
 
         tex_path = self.resolve(str(self.option("tex_output", "build/{name}.tex")))

@@ -162,7 +162,8 @@ front_matter = { author = "" }
 template = "latex/main.tex"
 tex_output = "build/{name}.tex"
 engine = "latexmk"           # latexmk | pdflatex | none
-converter = "auto"           # auto | builtin | pandoc
+converter = "builtin"       # builtin preserves your figure labels and \tag numbers;
+                            # "auto" prefers pandoc when installed, which does not
 figure_ext = ".pdf"          # prefer vector figures over the .png the draft embeds
 graphicspath = ["output/"]
 author = ""
