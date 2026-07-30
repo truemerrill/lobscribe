@@ -1,0 +1,37 @@
+% LaTeX template for lobscribe's `latex` publish target.
+%
+% Placeholders are a name wrapped in doubled braces. Available by default: body,
+% title, author, date, name, graphicspath. Define your own under
+% [targets.latex.variables].
+%
+% A LaTeX brace immediately outside a placeholder therefore looks like three
+% braces in a row: one for LaTeX, two for the placeholder.
+%
+% Note that a doubled-brace name written anywhere in this file — including in a
+% comment — is substituted, so don't write examples of the syntax here.
+
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[margin=1in]{geometry}
+\usepackage[colorlinks=true,allcolors=black]{hyperref}
+
+\graphicspath{{{graphicspath}}}
+
+% The converter redefines \thefigure inside each figure environment so the
+% author's own labels (A1, B2, ...) survive instead of being renumbered.
+
+\title{{{title}}}
+\author{{{author}}}
+\date{{{date}}}
+
+\begin{document}
+
+\maketitle
+
+{{body}}
+
+\end{document}

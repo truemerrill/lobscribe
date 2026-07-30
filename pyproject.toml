@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lobscribe"
+version = "0.1.0"
+description = "Adversarial author/editor drafting loop for Markdown, LaTeX, and Outline documents"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.1",
+    "requests>=2.31",
+]
+
+[project.scripts]
+lobscribe = "lobscribe.cli:cli"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "responses>=0.25",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lobscribe"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

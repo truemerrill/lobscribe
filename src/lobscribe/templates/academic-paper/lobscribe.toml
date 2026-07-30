@@ -1,0 +1,175 @@
+# lobscribe project configuration.
+#
+# Every path is relative to this file's directory, which is the project root and
+# the write boundary handed to Claude.
+
+[project]
+name = "paper"
+draft = "draft.md"          # the document under revision (loop-owned)
+scratch = "scratch.md"      # shared working notes; never published
+transcript = "log.md"        # human-readable run log
+state_dir = ".lobscribe"     # run state, per-round records, generated settings
+
+[loop]
+max_rounds = 15
+reviewer = "editor"          # reads and criticises; cannot change the document
+writer = "author"            # revises; cannot review its own work
+approve_token = "APPROVED"
+
+# When true, an approval is only honoured if the spec checks below also pass.
+# This is the point of the tool: it stops a satisfied-sounding reviewer from
+# waving through a document with a dangling citation.
+gate_approval_on_lint = true
+
+# ---------------------------------------------------------------------- roles
+
+[roles.editor]
+prompt = "prompts/editor.md"
+tools = ["Read", "Edit"]
+writable = ["scratch.md"]    # may keep review notes, may NOT touch the draft
+budget_usd = 3.0
+guidance = "guidance/editor.md"   # human-owned steering, injected every round
+
+[roles.author]
+prompt = "prompts/author.md"
+tools = ["Agent", "Read", "Edit"]
+writable = ["draft.md", "scratch.md"]
+budget_usd = 8.0
+
+# --------------------------------------------------------------------- agents
+#
+# A delegated agent owns files neither role may touch directly. The writer
+# inherits an agent's write scope for its phase, because the agent writes on the
+# writer's behalf. Uncomment when you have generated assets such as figures.
+
+# [[agents]]
+# name = "plotter"
+# definition = "agents/plotter.md"
+# description = "owns the simulation code and the figures it generates"
+# writable = ["src/**", "output/**"]
+
+# --------------------------------------------------------------------- assets
+#
+# Rebuild generated artifacts before the first round, so the reviewer has
+# something real to look at.
+
+# [assets]
+# command = ["python", "src/make_figures.py"]
+# env = { MPLCONFIGDIR = ".mpl-cache" }
+
+# -------------------------------------------------------------------- sandbox
+
+[sandbox]
+enabled = "auto"             # auto | always | never
+network = false              # deny all Bash network egress
+fail_if_unavailable = true
+
+[deny]
+# Denied for every role, on top of the per-phase write scoping.
+tools = ["WebFetch", "WebSearch"]
+bash = ["curl:*", "wget:*", "pip:*", "npm:*", "nc:*", "ssh:*", "scp:*"]
+
+# ----------------------------------------------------------------------- spec
+#
+# This block is the formal description of the output document. It compiles into
+# two things at once: the structural instructions appended to BOTH role prompts
+# (see `lobscribe spec`), and the checks that run after every revision. Change it
+# in one place and both sides follow.
+
+[spec]
+kind = "academic-paper"
+ordered = true               # sections must appear in the order declared below
+citation_style = "numeric"   # numbered by order of first appearance
+require_figure_references = true
+require_figure_captions = true
+require_figure_files = true  # referenced image files must exist on disk
+require_equation_references = true
+# max_words = 6000
+
+# Phrasings that read as generated filler. Reported as warnings, not errors.
+forbidden_phrases = [
+    "it is worth noting",
+    "as we will see",
+    "it is important to note",
+    "the key insight is",
+    "one further subtlety",
+    "importantly,",
+    "interestingly,",
+]
+
+# Headings that mean working notes leaked into the document. Reported as errors.
+forbidden_section_titles = ["^scratch", "^notes$", "symbol (registry|list)", "^todo"]
+
+# The notation the checks look for. The defaults shown here match a typical
+# physics manuscript; override any of them if your document differs. Each pattern
+# must keep its named capture group, or the corresponding check would silently
+# pass.
+#
+# [spec.conventions]
+# figure_reference  = 'Figure (?P<label>[A-Z]?[0-9]+)'
+# figure_caption    = '^\*Figure (?P<label>[A-Z]?[0-9]+)\.\s'
+# citation          = '\[(?P<nums>[0-9]+(?:\s*,\s*[0-9]+)*)\]'
+# reference_entry   = '^\[(?P<n>[0-9]+)\]\s'
+# equation_tag      = '\\tag\{(?P<n>[0-9]+)\}'
+# equation_reference = 'Eq\.\s*\((?P<n>[0-9]+)\)'
+
+[[spec.sections]]
+role = "abstract"
+title_hint = "Abstract"
+allow_rename = false
+allow_subsections = false
+max_words = 250
+guidance = "State the result, not the plan. No citations, no figure references."
+
+[[spec.sections]]
+role = "introduction"
+title_hint = "Introduction"
+guidance = "Motivate the problem and state what this document settles."
+
+[[spec.sections]]
+role = "methods"
+title_hint = "Methods"
+guidance = """
+Formal procedure, not a narrated walkthrough. May be renamed to something more \
+specific, e.g. "Sample Preparation and Measurement"."""
+
+[[spec.sections]]
+role = "results"
+title_hint = "Results and Discussion"
+guidance = """
+Quantitative findings with interpretation, figures integrated by reference. \
+Add analysis beyond what the captions already say."""
+
+[[spec.sections]]
+role = "conclusion"
+title_hint = "Conclusion"
+max_words = 400
+
+[[spec.sections]]
+role = "references"
+title_hint = "References"
+allow_rename = false
+allow_subsections = false
+
+# -------------------------------------------------------------------- targets
+
+[targets.markdown]
+output = "output/{name}.md"
+strip_markers = true
+front_matter = { author = "" }
+
+[targets.latex]
+template = "latex/main.tex"
+tex_output = "build/{name}.tex"
+engine = "latexmk"           # latexmk | pdflatex | none
+converter = "auto"           # auto | builtin | pandoc
+figure_ext = ".pdf"          # prefer vector figures over the .png the draft embeds
+graphicspath = ["output/"]
+author = ""
+
+# [targets.outline]
+# base_url = "https://outline.example.com"   # or $OUTLINE_URL
+# collection_id = ""                          # needed only for the first publish
+# api_key_env = "OUTLINE_API_TOKEN"
+# cf_authorization_env = "OUTLINE_CF_AUTHORIZATION"  # Cloudflare Access instances
+# title = ""

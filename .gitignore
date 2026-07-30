@@ -1,0 +1,17 @@
+# lobscribe run state
+.lobscribe/
+log.md
+
+# build output
+build/
+dist/
+*.egg-info/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# matplotlib cache used by asset builds
+.mpl-cache/

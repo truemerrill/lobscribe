@@ -1,0 +1,168 @@
+"""Write scoping — the mechanism that replaces `chmod` in the shell prototype."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from lobscribe import scope
+from lobscribe.config import load_config
+
+from .conftest import MINIMAL_CONFIG
+
+AGENT_BLOCK = """
+[[agents]]
+name = "plotter"
+definition = "agents/plotter.md"
+writable = ["src/**", "output/**"]
+"""
+
+
+def with_agent(project: Path):
+    (project / "agents").mkdir(exist_ok=True)
+    (project / "agents/plotter.md").write_text(
+        "---\nname: plotter\ndescription: figures\ntools: Read, Edit, Bash\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    path = project / "lobscribe.toml"
+    path.write_text(MINIMAL_CONFIG + AGENT_BLOCK, encoding="utf-8")
+    return load_config(path)
+
+
+# ------------------------------------------------------------------- deny rules
+
+
+def test_reviewer_cannot_write_the_draft(config):
+    settings = scope.build_settings(config, config.reviewer)
+    deny = settings["permissions"]["deny"]
+    assert "Edit(./draft.md)" in deny
+    assert "Write(./draft.md)" in deny
+
+
+def test_reviewer_can_write_its_own_scratch(config):
+    settings = scope.build_settings(config, config.reviewer)
+    assert "Edit(./scratch.md)" in settings["permissions"]["allow"]
+    assert "Edit(./scratch.md)" not in settings["permissions"]["deny"]
+
+
+def test_writer_can_write_the_draft(config):
+    settings = scope.build_settings(config, config.writer)
+    assert "Edit(./draft.md)" not in settings["permissions"]["deny"]
+    assert "Edit(./draft.md)" in settings["permissions"]["allow"]
+
+
+def test_no_role_may_edit_the_config_or_prompts(config):
+    for role in config.roles.values():
+        deny = scope.build_settings(config, role)["permissions"]["deny"]
+        assert "Edit(./lobscribe.toml)" in deny
+        assert "Edit(./prompts/editor.md)" in deny
+        assert "Edit(./prompts/author.md)" in deny
+
+
+def test_no_role_may_edit_the_human_guidance(config):
+    """A role that could rewrite its own instructions could escape them."""
+    for role in config.roles.values():
+        deny = scope.build_settings(config, role)["permissions"]["deny"]
+        assert "Edit(./guidance/editor.md)" in deny
+
+
+def test_denied_tools_and_bash_patterns_are_included(config):
+    deny = scope.build_settings(config, config.reviewer)["permissions"]["deny"]
+    assert "WebFetch" in deny
+    assert "Bash(curl:*)" in deny
+
+
+# ------------------------------------------------------------------- delegation
+
+
+def test_writer_inherits_its_agents_write_scope(project):
+    """The writer delegates, so the agent's files must be writable in its phase."""
+    config = with_agent(project)
+    writable = scope.phase_writable(config, config.writer)
+    assert "src/**" in writable
+    assert "output/**" in writable
+
+
+def test_reviewer_does_not_inherit_agent_scope(project):
+    """The reviewer has no delegation tool, so agent files stay denied to it."""
+    config = with_agent(project)
+    assert "src/**" not in scope.phase_writable(config, config.reviewer)
+    deny = scope.build_settings(config, config.reviewer)["permissions"]["deny"]
+    assert "Edit(./src/**)" in deny
+
+
+def test_agent_definitions_are_never_writable(project):
+    config = with_agent(project)
+    for role in config.roles.values():
+        deny = scope.build_settings(config, role)["permissions"]["deny"]
+        assert "Edit(./agents/plotter.md)" in deny
+
+
+# ------------------------------------------------------------------------ sandbox
+
+
+def test_sandbox_omitted_when_disabled(config):
+    assert "sandbox" not in scope.build_settings(config, config.reviewer)
+
+
+def test_sandbox_block_is_generated_when_forced(project):
+    path = project / "lobscribe.toml"
+    path.write_text(
+        MINIMAL_CONFIG.replace('enabled = "never"', 'enabled = "always"'), encoding="utf-8"
+    )
+    config = load_config(path)
+    settings = scope.build_settings(config, config.reviewer)
+    assert settings["sandbox"]["enabled"] is True
+    assert settings["sandbox"]["network"] == {"allowedDomains": []}
+    assert settings["sandbox"]["allowUnsandboxedCommands"] is False
+
+
+# -------------------------------------------------------------------- file globs
+
+
+def test_expand_files_resolves_globs(project):
+    (project / "src").mkdir()
+    (project / "src/a.py").write_text("a\n", encoding="utf-8")
+    (project / "src/nested").mkdir()
+    (project / "src/nested/b.py").write_text("b\n", encoding="utf-8")
+    found = scope.expand_files(project, ("src/**",))
+    names = {p.name for p in found}
+    assert names == {"a.py", "b.py"}
+
+
+def test_expand_files_ignores_missing_patterns(project):
+    assert scope.expand_files(project, ("does/not/exist/**",)) == set()
+
+
+# ----------------------------------------------------------------- write guard
+
+
+def test_guard_restores_a_file_written_out_of_scope(config, project):
+    """Permission rules cannot see a shell redirect; the guard catches it."""
+    guard = scope.WriteGuard.for_phase(config, config.reviewer)
+    draft = project / "draft.md"
+    original = draft.read_text(encoding="utf-8")
+
+    with guard:
+        draft.write_text("clobbered by a rogue phase\n", encoding="utf-8")
+
+    assert draft.read_text(encoding="utf-8") == original
+    assert [v.path for v in guard.violations] == [draft.resolve()]
+    assert guard.violations[0].restored is True
+    assert "wrote out of scope" in guard.report()
+
+
+def test_guard_permits_in_scope_writes(config, project):
+    guard = scope.WriteGuard.for_phase(config, config.writer)
+    draft = project / "draft.md"
+    with guard:
+        draft.write_text("a legitimate revision\n", encoding="utf-8")
+    assert draft.read_text(encoding="utf-8") == "a legitimate revision\n"
+    assert guard.violations == []
+
+
+def test_guard_is_quiet_when_nothing_changes(config):
+    guard = scope.WriteGuard.for_phase(config, config.reviewer)
+    with guard:
+        pass
+    assert guard.violations == []
+    assert guard.report() == ""

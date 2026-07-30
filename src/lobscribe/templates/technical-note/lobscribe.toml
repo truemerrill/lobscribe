@@ -1,0 +1,99 @@
+# lobscribe project configuration — technical note.
+#
+# A lighter spec than the academic-paper template: no equation numbering, citations
+# optional, figures optional. Aimed at internal documentation that ships to Outline
+# or a Markdown wiki.
+
+[project]
+name = "note"
+draft = "draft.md"
+scratch = "scratch.md"
+transcript = "log.md"
+state_dir = ".lobscribe"
+
+[loop]
+max_rounds = 8
+reviewer = "editor"
+writer = "author"
+approve_token = "APPROVED"
+gate_approval_on_lint = true
+
+[roles.editor]
+prompt = "prompts/editor.md"
+tools = ["Read", "Edit"]
+writable = ["scratch.md"]
+budget_usd = 2.0
+guidance = "guidance/editor.md"
+
+[roles.author]
+prompt = "prompts/author.md"
+tools = ["Read", "Edit"]
+writable = ["draft.md", "scratch.md"]
+budget_usd = 4.0
+
+[sandbox]
+enabled = "auto"
+network = false
+
+[deny]
+tools = ["WebFetch", "WebSearch"]
+bash = ["curl:*", "wget:*", "pip:*", "npm:*", "nc:*", "ssh:*", "scp:*"]
+
+[spec]
+kind = "technical-note"
+ordered = true
+citation_style = "none"           # no numbered references to validate
+require_figure_references = false
+require_figure_captions = false
+require_figure_files = true
+require_equation_references = false
+max_words = 2000
+
+forbidden_phrases = [
+    "it is worth noting",
+    "as we will see",
+    "it is important to note",
+    "in this document, we will",
+]
+forbidden_section_titles = ["^scratch", "^notes$", "^todo"]
+
+[[spec.sections]]
+role = "summary"
+title_hint = "Summary"
+allow_rename = false
+allow_subsections = false
+max_words = 150
+guidance = "What this is and what the reader should take away. Lead with the conclusion."
+
+[[spec.sections]]
+role = "context"
+title_hint = "Context"
+guidance = "Why this exists and what problem it addresses. Skip history the reader does not need."
+
+[[spec.sections]]
+role = "details"
+title_hint = "Details"
+allow_subsections = true
+guidance = "The substance. Subsections are encouraged where they aid navigation."
+
+[[spec.sections]]
+role = "next-steps"
+title_hint = "Next steps"
+required = false
+max_words = 250
+guidance = "Concrete, owned actions — not aspirations."
+
+[targets.markdown]
+output = "output/{name}.md"
+strip_markers = true
+
+# [targets.outline]
+# base_url = "https://outline.example.com"   # or $OUTLINE_URL
+# collection_id = ""                          # needed only for the first publish
+# api_key_env = "OUTLINE_API_TOKEN"
+# cf_authorization_env = "OUTLINE_CF_AUTHORIZATION"
+
+[targets.latex]
+tex_output = "build/{name}.tex"
+engine = "none"                    # notes usually stop at the .tex, if used at all
+converter = "builtin"
