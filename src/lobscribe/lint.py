@@ -23,14 +23,27 @@ IMAGE_RE = re.compile(r"!\[(?P<alt>[^\]]*)\]\((?P<path>[^)\s]+)(?:\s+\"[^\"]*\")
 TODO_RE = re.compile(r"\b(TODO|FIXME|XXX|TBD)\b")
 
 INLINE_MATH_RE = re.compile(r"\$[^$\n]*\$")
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 
 # A superscript or subscript written in prose rather than inside math, e.g.
 # "3.48 × 10^11". The LaTeX target escapes it so the build still succeeds, but it
 # then typesets as a literal caret, which is not what the author meant. Checked
-# against math-masked prose, so a script already inside $...$ does not fire.
+# against prose with math and code spans masked out.
 BARE_SCRIPT_RE = re.compile(
     r"(?P<base>[0-9A-Za-z.]+)(?P<op>[\^_])(?P<script>\{[^}\n]{0,24}\}|[0-9A-Za-z+-]+)"
 )
+
+
+def _is_identifier(base: str, op: str, script: str) -> bool:
+    """Is this a name like OUTLINE_API_TOKEN rather than a subscript like A_0?
+
+    Identifiers join whole words with underscores, so both sides are multi-character.
+    Subscripts attach a short index to a short symbol: A_0, t_i, DA_0. A caret is
+    never part of an identifier, so it always falls through to the warning.
+    """
+    return op == "_" and len(base) >= 2 and len(script) >= 2
+
+
 REFERENCES_HEADING_RE = re.compile(r"^\s*(references|bibliography|works cited)\s*$", re.I)
 REFERENCE_ROLES = ("references", "bibliography")
 
@@ -139,14 +152,22 @@ class Flow:
     still reports the line the match started on.
     """
 
-    def __init__(self, lines: list[str], *, mask_inline_math: bool = False) -> None:
+    def __init__(
+        self,
+        lines: list[str],
+        *,
+        mask_inline_math: bool = False,
+        mask_code_spans: bool = False,
+    ) -> None:
         chunks: list[str] = []
         linenos: list[int] = []
         for index, line in enumerate(lines):
             lineno = index + 1
+            # Blank the span but keep its width, so offsets still map to lines.
             if mask_inline_math:
-                # Blank the span but keep its width, so offsets still map to lines.
                 line = INLINE_MATH_RE.sub(lambda m: " " * len(m.group(0)), line)
+            if mask_code_spans:
+                line = CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line)
             chunks.append(line)
             linenos.extend([lineno] * len(line))
             chunks.append(" ")  # the line break itself
@@ -206,7 +227,7 @@ def lint(text: str, spec: DocumentSpec, *, root: Path | None = None) -> LintRepo
     sections = markers.parse_sections(text)
     prose = _prose_lines(text)
     flow = Flow(prose)
-    math_free = Flow(prose, mask_inline_math=True)
+    math_free = Flow(prose, mask_inline_math=True, mask_code_spans=True)
     ref_span = _references_span(text, sections)
 
     _check_structure(report, text, spec, sections)
@@ -542,6 +563,8 @@ def _check_citations(
 def _check_equations(
     report: LintReport, text: str, spec: DocumentSpec, flow: Flow
 ) -> None:
+    if not spec.check_equations:
+        return
     tag_conv = spec.convention("equation_tag")
     ref_conv = spec.convention("equation_reference")
 
@@ -641,6 +664,8 @@ def _check_bare_scripts(report: LintReport, math_free: Flow, cap: int = 5) -> No
     hits: list[tuple[int, str]] = []
     for lineno, match in math_free.finditer(BARE_SCRIPT_RE):
         found = match.group(0)
+        if _is_identifier(match.group('base'), match.group('op'), match.group('script')):
+            continue
         key = (lineno, found)
         if key in seen:
             continue

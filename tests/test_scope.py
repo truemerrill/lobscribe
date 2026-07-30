@@ -166,3 +166,43 @@ def test_guard_is_quiet_when_nothing_changes(config):
         pass
     assert guard.violations == []
     assert guard.report() == ""
+
+
+# ------------------------------------------------------- protected reference material
+
+
+def protected_config(project: Path):
+    (project / "reference").mkdir(exist_ok=True)
+    (project / "reference/source.py").write_text("# ground truth\n", encoding="utf-8")
+    path = project / "lobscribe.toml"
+    path.write_text(
+        MINIMAL_CONFIG.replace(
+            'transcript = "log.md"', 'transcript = "log.md"\nprotected = ["reference/**"]'
+        ),
+        encoding="utf-8",
+    )
+    return load_config(path)
+
+
+def test_protected_material_is_denied_to_every_role(project: Path):
+    """Reference material must be readable but never editable."""
+    config = protected_config(project)
+    for role in config.roles.values():
+        deny = scope.build_settings(config, role)["permissions"]["deny"]
+        assert "Edit(./reference/**)" in deny
+        assert "Write(./reference/**)" in deny
+
+
+def test_protected_material_is_not_granted_by_delegation(project: Path):
+    config = protected_config(project)
+    assert "reference/**" not in scope.phase_writable(config, config.writer)
+
+
+def test_guard_reverts_edits_to_protected_material(project: Path):
+    config = protected_config(project)
+    source = project / "reference/source.py"
+    guard = scope.WriteGuard.for_phase(config, config.writer)
+    with guard:
+        source.write_text("# quietly corrected to match the draft\n", encoding="utf-8")
+    assert source.read_text(encoding="utf-8") == "# ground truth\n"
+    assert guard.violations

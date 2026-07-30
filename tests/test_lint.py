@@ -262,3 +262,45 @@ def test_bare_script_warnings_are_capped(config, project):
     script_warnings = [f for f in report.warnings if f.code == "notation/unmathed-script"]
     assert len(script_warnings) <= 6  # capped, plus one summary line
     assert any("more script" in f.message for f in script_warnings)
+
+
+def test_env_var_name_is_not_a_subscript(config, project):
+    """OUTLINE_API_TOKEN is an identifier; flagging it as math would be noise."""
+    draft = CLEAN_DRAFT.replace("The measured error", "Set OUTLINE_API_TOKEN first. The measured error")
+    report = lint(draft, config.spec, root=project)
+    assert "notation/unmathed-script" not in codes(report)
+
+
+def test_snake_case_config_key_is_not_a_subscript(config, project):
+    draft = CLEAN_DRAFT.replace("The measured error", "Set max_rounds and figure_ext. The measured error")
+    report = lint(draft, config.spec, root=project)
+    assert "notation/unmathed-script" not in codes(report)
+
+
+def test_script_inside_a_code_span_does_not_warn(config, project):
+    draft = CLEAN_DRAFT.replace("The measured error", "Use `x^2` verbatim. The measured error")
+    report = lint(draft, config.spec, root=project)
+    assert "notation/unmathed-script" not in codes(report)
+
+
+def test_real_subscript_still_warns(config, project):
+    draft = CLEAN_DRAFT.replace("The measured error", "The value A_0 grows. The measured error")
+    report = lint(draft, config.spec, root=project)
+    assert "notation/unmathed-script" in codes(report)
+
+
+def test_check_equations_false_disables_equation_checks(project):
+    """A README documenting `Eq. (4)` as an example is not referencing equation 4."""
+    from lobscribe.config import load_config
+
+    from .conftest import MINIMAL_CONFIG
+
+    path = project / "lobscribe.toml"
+    path.write_text(
+        MINIMAL_CONFIG.replace('citation_style = "numeric"', 'citation_style = "numeric"\ncheck_equations = false'),
+        encoding="utf-8",
+    )
+    spec = load_config(path).spec
+    draft = CLEAN_DRAFT.replace("set out in Eq. (1)", "written as Eq. (4) by convention")
+    report = lint(draft, spec, root=project)
+    assert "equations/dangling-reference" not in error_codes(report)

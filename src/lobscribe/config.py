@@ -100,6 +100,10 @@ class ProjectConfig:
     scratch: Path
     transcript: Path
     state_dir: Path
+    # Read-only material: source to document, data to cite, a style guide to follow.
+    # Roles must be able to read it and must never be able to edit it, so it cannot
+    # be quietly "corrected" into agreeing with the draft.
+    protected: tuple[str, ...] = ()
 
     @property
     def rounds_dir(self) -> Path:
@@ -223,6 +227,7 @@ def load_config(path: Path | None = None, *, start: Path | None = None) -> Confi
         scratch=_rel_path(root, project_raw.get("scratch", "scratch.md"), "project.scratch"),
         transcript=_rel_path(root, project_raw.get("transcript", "log.md"), "project.transcript"),
         state_dir=state_dir,
+        protected=_str_tuple(project_raw.get("protected"), "project.protected"),
     )
 
     loop_raw = _table(raw, "loop")

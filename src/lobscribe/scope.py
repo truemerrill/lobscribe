@@ -96,10 +96,12 @@ def phase_writable(config: Config, role: RoleConfig) -> tuple[str, ...]:
 
 
 def protected_patterns(config: Config) -> tuple[str, ...]:
-    """Files no role may ever write: the config, the prompts, the human guidance.
+    """Files no role may ever write.
 
-    Guidance files are human-owned steering input. A role that could edit its own
-    instructions could edit its way out of any constraint they impose.
+    Two kinds. The config, the prompts, and the human guidance, because a role that
+    could edit its own instructions could edit its way out of any constraint they
+    impose. And whatever `project.protected` names — reference material the roles
+    read but must not be able to reshape into agreeing with the draft.
     """
     root = config.root
     paths: list[Path] = [config.path]
@@ -109,7 +111,9 @@ def protected_patterns(config: Config) -> tuple[str, ...]:
             paths.append(role.guidance)
     for agent in config.agents:
         paths.append(agent.definition)
-    return tuple(dict.fromkeys(_rule_path(root, p) for p in paths))
+    patterns = [_rule_path(root, p) for p in paths]
+    patterns.extend(config.project.protected)
+    return tuple(dict.fromkeys(patterns))
 
 
 def phase_denied(config: Config, role: RoleConfig) -> tuple[str, ...]:

@@ -120,6 +120,10 @@ class DocumentSpec:
     require_figure_captions: bool = True
     require_figure_files: bool = True
     require_equation_references: bool = True
+    # Set false for documents with no equations at all. Without it, a document
+    # that merely *documents* a reference form (a README showing `Eq. (4)` as an
+    # example) is read as referencing a fourth equation that does not exist.
+    check_equations: bool = True
     max_words: int | None = None
     forbidden_phrases: tuple[str, ...] = ()
     forbidden_section_titles: tuple[str, ...] = ()
@@ -230,6 +234,7 @@ class DocumentSpec:
             require_figure_captions=bool(raw.get("require_figure_captions", True)),
             require_figure_files=bool(raw.get("require_figure_files", True)),
             require_equation_references=bool(raw.get("require_equation_references", True)),
+            check_equations=bool(raw.get("check_equations", True)),
             max_words=raw.get("max_words"),
             forbidden_phrases=tuple(raw.get("forbidden_phrases", []) or []),
             forbidden_section_titles=tuple(raw.get("forbidden_section_titles", []) or []),
